@@ -21,9 +21,7 @@ async function service(
   const configDir = join(home, "config", "opencode")
   await mkdir(directory, { recursive: true })
   await mkdir(configDir, { recursive: true })
-  const configure = (value: Record<string, unknown>) =>
-    writeFile(join(configDir, "opencode.json"), JSON.stringify({ update: "disable", ...value }))
-  await configure(config)
+  await writeFile(join(configDir, "opencode.json"), JSON.stringify({ update: "disable", ...config }))
   const password = randomBytes(24).toString("hex")
   const env = {
     PATH: process.env.PATH,
@@ -76,7 +74,7 @@ async function service(
     if (!res.ok) throw new Error(`${path} HTTP ${res.status}: ${(await res.text()).slice(0, 250)}`)
     return (res.status === 204 ? undefined : await res.json()) as T
   }
-  return { api, configure, home, stop }
+  return { api, home, stop }
 }
 
 const mcpFlags = (process.env.TEST_MCP_FLAGS ?? "mcp_skills").split(",").filter(Boolean)
@@ -239,37 +237,39 @@ test(
     const registry =
       tarball && packedVersion ? await npmRegistry(t, suite, [{ version: packedVersion, tarball }]) : undefined
     const targetPackage = registry ? latest : resolve(".")
-    const { api: get, configure } = await service(
-      t,
-      { plugins: [{ package: targetPackage }] },
-      { registry: registry?.url },
-    )
-    const plugin = await loadSuite(get)
+    const idle = await service(t, { plugins: [{ package: targetPackage }] }, { registry: registry?.url })
+    const plugin = await loadSuite(idle.api)
     assert.deepEqual(plugin.features, { server: true, gui: true })
     if (registry) {
       assert.deepEqual(plugin.source, { type: "package", target: latest, version: packedVersion })
       assert.deepEqual(registry.downloads, [packedVersion])
     }
-    const gui = () => get<Bundle>(`/api/plugin/gui?id=${suite}`)
-    const initial = (await gui()).data
+    const gui = async (api: Service["api"]) => (await api<Bundle>(`/api/plugin/gui?id=${suite}`)).data
+    const initial = await gui(idle.api)
     assert.deepEqual(initial.options, {})
     assert.equal(initial.code, await readFile(distFile("gui-experimental.cjs"), "utf8"))
-    assert.deepEqual((await get<ServerList>("/api/mcp")).data, [])
+    assert.deepEqual((await idle.api<ServerList>("/api/mcp")).data, [])
     assert.deepEqual(requests, [])
-    const pending = () => get("/api/rpc/mcp-tasks/pending", { input: { sessionID: "ses_probe" } })
-    const view = () => get("/api/rpc/mcp-apps/view", { input: {} })
-    assert.deepEqual(await pending(), { output: { forms: [], checking: [] } })
-    await assert.rejects(view(), /rpc\.invalid_input/)
+    const pending = (api: Service["api"]) => api("/api/rpc/mcp-tasks/pending", { input: { sessionID: "ses_probe" } })
+    const view = (api: Service["api"]) => api("/api/rpc/mcp-apps/view", { input: {} })
+    assert.deepEqual(await pending(idle.api), { output: { forms: [], checking: [] } })
+    await assert.rejects(view(idle.api), /rpc\.invalid_input/)
+    await idle.stop()
 
+    // Reuse the installed package and change only the config between host starts.
     const configured = { ...options, apps: false }
-    await configure({ plugins: [{ package: targetPackage, options: configured }] })
-    const changed = await until(async () => {
-      const { data } = await gui()
-      if (data.revision !== initial.revision) return data
-    })
+    const enabled = await service(
+      t,
+      { plugins: [{ package: targetPackage, options: configured }] },
+      { home: idle.home, registry: registry?.url },
+    )
+    const get = enabled.api
+    await loadSuite(get)
+    const changed = await gui(get)
+    assert.notEqual(changed.revision, initial.revision)
     assert.deepEqual(changed.options, configured)
-    await assert.rejects(view(), /rpc\.unavailable/)
-    assert.deepEqual(await pending(), { output: { forms: [], checking: [] } })
+    await assert.rejects(view(get), /rpc\.unavailable/)
+    assert.deepEqual(await pending(get), { output: { forms: [], checking: [] } })
     const connected = async () =>
       (await get<ServerList>("/api/mcp")).data.filter((s) => s.status.status === "connected").map((s) => s.name)
     await until(async () => (await connected()).length === 4, 12000).catch(async (error) => {
@@ -289,6 +289,7 @@ test(
     await until(async () => (await connected()).includes("chosen"))
     await get(command, { name: "mcp-card-forget", text: "chosen" })
     assert.ok(!(await connected()).includes("chosen"))
+    await enabled.stop()
 
     const onlyApps = {
       "server-cards": false,
@@ -297,13 +298,24 @@ test(
       tasks: false,
       events: false,
     }
-    await configure({ plugins: [{ package: targetPackage, options: onlyApps }] })
-    await until(async () => (await gui()).data.revision !== changed.revision)
-    assert.deepEqual((await gui()).data.options, onlyApps)
-    await assert.rejects(pending(), /rpc\.unavailable/)
-    await assert.rejects(view(), /rpc\.invalid_input/)
-    await until(async () => (await get<ServerList>("/api/mcp")).data.length === 0)
-    await assert.rejects(get(command, { name: "mcp-card-connect", text: "chosen test org.example/probe" }), /404/)
+    const { api: getDisabled, stop } = await service(
+      t,
+      { plugins: [{ package: targetPackage, options: onlyApps }] },
+      { home: idle.home, registry: registry?.url },
+    )
+    await loadSuite(getDisabled)
+    const disabled = await gui(getDisabled)
+    assert.notEqual(disabled.revision, changed.revision)
+    assert.deepEqual(disabled.options, onlyApps)
+    await assert.rejects(pending(getDisabled), /rpc\.unavailable/)
+    await assert.rejects(view(getDisabled), /rpc\.invalid_input/)
+    assert.deepEqual((await getDisabled<ServerList>("/api/mcp")).data, [])
+    await assert.rejects(
+      getDisabled(command, { name: "mcp-card-connect", text: "chosen test org.example/probe" }),
+      /404/,
+    )
+    if (registry) assert.deepEqual(registry.downloads, [packedVersion])
+    await stop()
   },
 )
 
