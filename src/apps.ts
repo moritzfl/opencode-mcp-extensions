@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { Plugin } from "@opencode/plugin"
+import type { Plugin } from "@opencode/plugin"
 import { getToolUiResourceUri, RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/app-bridge"
 import { Schema as S } from "effect"
 import type { Client, Tool } from "@modelcontextprotocol/client"
@@ -37,7 +37,7 @@ async function readView(client: Client, uri: string, origins: readonly string[],
   return { html, csp: allowedCsp(object(ui) ? ui.csp : undefined, origins) }
 }
 
-export default Plugin.define({
+export default {
   id: "mcp-apps",
   async setup(ctx) {
     const options = S.decodeUnknownSync(
@@ -153,4 +153,4 @@ export default Plugin.define({
     })
     return () => pool.close()
   },
-})
+} satisfies Plugin.Plugin

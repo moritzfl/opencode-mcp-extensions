@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url"
-import { Plugin } from "@opencode/plugin"
+import type { Plugin } from "@opencode/plugin"
 import { Schema as S } from "effect"
 import { address, auth, serverName, strict, type Auth } from "../shared/config.ts"
 
@@ -11,7 +11,7 @@ export function authPlugin(type: Auth["type"]) {
     protocol: S.optionalKey(S.Literals(["auto", "legacy", "2026-07-28"])),
   })
   const schema = S.Struct({ servers: S.optionalKey(S.Record(serverName, entry)) })
-  return Plugin.define({
+  return {
     id: `mcp-${type}`,
     async setup(ctx) {
       const definitions = S.decodeUnknownSync(schema, strict)(ctx.options).servers ?? {}
@@ -34,5 +34,5 @@ export function authPlugin(type: Auth["type"]) {
         }
       })
     },
-  })
+  } satisfies Plugin.Plugin
 }

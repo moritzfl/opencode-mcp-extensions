@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { setTimeout as sleep } from "node:timers/promises"
-import { Plugin } from "@opencode/plugin"
+import type { Plugin } from "@opencode/plugin"
 import { fromJsonSchema } from "@modelcontextprotocol/client"
 import {
   TASKS_EXTENSION_ID_V2,
@@ -53,7 +53,7 @@ const handleInput = input<{ handle: string }>({ handle: { type: "string", format
 const requestMeta = (sessionID: string) => ({ "ai.opencode/sessionID": sessionID })
 const waitTime = (ms?: number) => Math.max(500, Math.min(2_147_483_647, ms ?? 3000))
 
-export default Plugin.define({
+export default {
   id: "mcp-tasks",
   async setup(ctx) {
     const config = S.decodeUnknownSync(S.Struct({ servers: S.optionalKey(servers) }), strict)(ctx.options).servers ?? {}
@@ -394,18 +394,20 @@ export default Plugin.define({
         },
       }),
     )
+    const restored: TaskRecord[] = []
     let after: string | undefined
     do {
       const page = await ctx.storage.scan({ prefix, after, limit: 100 })
       for (const { value } of page.entries) {
         if (S.is(recordSchema)(value) && Object.hasOwn(config, value.server) && binding(value.server) === value.binding)
-          watch(value)
+          restored.push(value)
       }
       after = page.next
     } while (after)
+    for (const record of restored) watch(record)
     return async () => {
       await pool.close()
       await Promise.allSettled([...running.values()].map(({ done }) => done))
     }
   },
-})
+} satisfies Plugin.Plugin

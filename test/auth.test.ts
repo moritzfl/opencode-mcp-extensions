@@ -3,7 +3,7 @@ import { test } from "node:test"
 import { generateKeyPairSync, randomBytes } from "node:crypto"
 import type { Auth } from "../src/shared/config.ts"
 import { authExtensions } from "../src/auth/transport.ts"
-import { body, discovery, http, json, mcp, pluginPath, prefix, stdio } from "./helpers.ts"
+import { body, discovery, distFile, http, json, mcp, prefix, stdio } from "./helpers.ts"
 
 for (const kind of ["secret", "jwt", "enterprise"]) {
   test(`auth proxy (${kind}): issuer discovery, token renewal and native tool result`, async (t) => {
@@ -92,7 +92,7 @@ for (const kind of ["secret", "jwt", "enterprise"]) {
         .toString()
       config = { type: "client-credentials", issuer: auth, clientId: "test-app", privateKeyEnv: "TEST_MCP_PEM" }
     } else config = { type: "client-credentials", issuer: auth, clientId: "test-app", secretEnv: "TEST_AUTH_SECRET" }
-    const client = await stdio(t, pluginPath(type, "proxy.js"), "OPENCODE_MCP_AUTH_CONFIG", {
+    const client = await stdio(t, distFile("proxy.js"), "OPENCODE_MCP_AUTH_CONFIG", {
       url: `${url}/mcp`,
       auth: config,
     })

@@ -3,10 +3,10 @@ import { readFile } from "node:fs/promises"
 import { test } from "node:test"
 import { chromium } from "playwright-core"
 import { build } from "esbuild"
-import { http, pluginPath } from "./helpers.ts"
+import { distFile, http } from "./helpers.ts"
 
 test(
-  "built Desktop renderer: two isolated frames, SDK handshake, tool input, result and App callback",
+  "built Desktop bundle: sandboxed Apps, native task form RPC and independent opt-outs",
   { skip: !process.env.TEST_CHROMIUM },
   async (t) => {
     async function bundle(entry: string) {
@@ -22,7 +22,7 @@ test(
     const [host, view, plugin] = await Promise.all([
       bundle("test/fixtures/desktop-host.ts"),
       bundle("test/fixtures/app-view.ts"),
-      readFile(pluginPath("apps", "gui-experimental.cjs"), "utf8"),
+      readFile(distFile("gui-experimental.cjs"), "utf8"),
     ])
     const hostPath = "/host.js"
     const files: Record<string, [string, string]> = {
@@ -35,7 +35,7 @@ test(
       ],
     }
     const url = await http(t, (req, res) => {
-      const file = files[req.url ?? ""]
+      const file = files[new URL(req.url ?? "", "http://localhost").pathname]
       if (!file) {
         res.writeHead(404).end()
         return
@@ -61,6 +61,31 @@ test(
       "about:blank",
       "",
     ])
+
+    const question = page.locator("body[data-task-form]")
+    await question.waitFor({ state: "attached" })
+    const form = JSON.parse((await question.getAttribute("data-task-form"))!)
+    assert.equal(form.metadata.kind, "question")
+    assert.deepEqual(form.fields[0].options, [
+      { value: "true", label: "Yes" },
+      { value: "false", label: "No" },
+    ])
+    await page.evaluate(() => document.dispatchEvent(new Event("fixture-answer")))
+    const answered = page.locator("body[data-task-reply]")
+    await answered.waitFor({ state: "attached" })
+    assert.deepEqual(JSON.parse((await answered.getAttribute("data-task-reply"))!), {
+      sessionID: "ses_view",
+      formID: "frm_fixture",
+      handle: "task-fixture",
+      answer: { notify: false },
+    })
+
+    await page.goto(`${url}/?disable=apps`)
+    await question.waitFor({ state: "attached" })
+    assert.equal(await page.locator("iframe").count(), 0)
+    await page.goto(`${url}/?disable=tasks`)
+    await app.getByText("detail OK", { exact: true }).waitFor()
+    assert.equal(await page.locator("[data-task-style], [data-task-form]").count(), 0)
     assert.deepEqual(errors, [])
   },
 )

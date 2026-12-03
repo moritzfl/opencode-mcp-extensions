@@ -1,10 +1,10 @@
 import { fileURLToPath } from "node:url"
-import { Plugin } from "@opencode/plugin"
+import type { Plugin } from "@opencode/plugin"
 import { Schema as S } from "effect"
 import { serverName, strict } from "./shared/config.ts"
 import { relayConfig } from "./events/protocol.ts"
 
-export default Plugin.define({
+export default {
   id: "mcp-events",
   async setup(ctx) {
     const config =
@@ -26,4 +26,4 @@ export default Plugin.define({
       }
     })
   },
-})
+} satisfies Plugin.Plugin

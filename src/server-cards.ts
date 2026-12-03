@@ -1,4 +1,4 @@
-import { Plugin } from "@opencode/plugin"
+import type { Plugin } from "@opencode/plugin"
 import { Schema as S } from "effect"
 import { fromJsonSchema } from "@modelcontextprotocol/client"
 import { createHash } from "node:crypto"
@@ -124,7 +124,7 @@ export function connection(cards: readonly Card[], choice: Omit<typeof selection
   return { type: "remote", url, ...(protocol && { protocol }), ...(Object.keys(headers).length ? { headers } : {}) }
 }
 
-export default Plugin.define({
+export default {
   id: "mcp-server-cards",
   async setup(ctx) {
     const config = S.decodeUnknownSync(options, strict)(ctx.options)
@@ -181,7 +181,7 @@ export default Plugin.define({
             const remote = cards.find((c) => c.name === cardName)?.remotes?.[Number(index)]
             if (!remote || remote.url.includes("{") || remote.headers?.some((h) => h.isRequired || h.value))
               throw new Error(
-                "Choose a concrete endpoint without required headers, or configure this card under options.servers.",
+                "Choose a concrete endpoint without required headers, or configure this card under options.server-cards.servers.",
               )
             const selected = connection(cards, {
               name: cardName,
@@ -190,7 +190,8 @@ export default Plugin.define({
               variables: {},
               headersFromEnv: {},
             })
-            if (selected.headers) throw new Error("Use options.servers to approve card-provided HTTP headers.")
+            if (selected.headers)
+              throw new Error("Use options.server-cards.servers to approve card-provided HTTP headers.")
             await ctx.permission.assert({ sessionID, action: "mcp_card_connect", resources: [selected.url] })
             const { url, protocol } = selected
             await ctx.storage.set(prefix + name, { url, ...(protocol && { protocol }) })
@@ -252,4 +253,4 @@ export default Plugin.define({
       }),
     )
   },
-})
+} satisfies Plugin.Plugin

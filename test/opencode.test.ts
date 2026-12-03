@@ -1,20 +1,29 @@
 import { spawn } from "node:child_process"
 import { once } from "node:events"
-import { mkdtemp, mkdir, rm } from "node:fs/promises"
+import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import { randomBytes, createHash } from "node:crypto"
 import assert from "node:assert/strict"
 import { test, type TestContext } from "node:test"
-import { discovery, http, json, mcp, pluginPath, prefix, until } from "./helpers.ts"
+import { discovery, distFile, http, json, mcp, prefix, until } from "./helpers.ts"
+import { npmRegistry } from "./fixtures/npm-registry.ts"
 import { authExtensions } from "../src/auth/transport.ts"
 
 const cli = process.env.TEST_OPENCODE
-async function service(t: TestContext, config: Record<string, unknown>) {
-  const home = await mkdtemp(join(tmpdir(), "opencode-mcp-test-"))
-  t.after(() => rm(home, { recursive: true, force: true }))
+async function service(
+  t: TestContext,
+  config: Record<string, unknown>,
+  options: { home?: string; registry?: string } = {},
+) {
+  const home = options.home ?? (await realpath(await mkdtemp(join(tmpdir(), "opencode-mcp-test-"))))
   const directory = join(home, "project")
-  await mkdir(directory)
+  const configDir = join(home, "config", "opencode")
+  await mkdir(directory, { recursive: true })
+  await mkdir(configDir, { recursive: true })
+  const configure = (value: Record<string, unknown>) =>
+    writeFile(join(configDir, "opencode.json"), JSON.stringify({ update: "disable", ...value }))
+  await configure(config)
   const password = randomBytes(24).toString("hex")
   const env = {
     PATH: process.env.PATH,
@@ -27,7 +36,8 @@ async function service(t: TestContext, config: Record<string, unknown>) {
     XDG_STATE_HOME: join(home, "state"),
     MCP_TEST_FIXTURE_SECRET: randomBytes(24).toString("base64"),
     OPENCODE_PASSWORD: password,
-    OPENCODE_CONFIG_CONTENT: JSON.stringify({ update: "disable", ...config }),
+    OPENCODE_DISABLE_MODELS_FETCH: "1",
+    npm_config_registry: options.registry,
   }
   const child = spawn(cli!, ["serve", "--hostname", "127.0.0.1", "--port", "0"], {
     env,
@@ -42,13 +52,19 @@ async function service(t: TestContext, config: Record<string, unknown>) {
     log += chunk
   })
   const stopped = once(child, "close")
-  t.after(async () => {
+  const stop = async () => {
     child.kill()
     await stopped
+  }
+  t.after(async () => {
+    await stop()
+    if (!options.home) await rm(home, { recursive: true, force: true })
   })
   const url = await until(() => log.match(/https?:\/\/127\.0\.0\.1:\d+/)?.[0], 15000)
-  return async <T>(path: string, payload?: unknown): Promise<T> => {
-    const res = await fetch(`${url}${path}?directory=${encodeURIComponent(directory)}`, {
+  async function api<T>(path: string, payload?: unknown): Promise<T> {
+    const endpoint = new URL(path, url)
+    endpoint.searchParams.set("location[directory]", directory)
+    const res = await fetch(endpoint, {
       method: payload ? "POST" : "GET",
       headers: {
         authorization: `Basic ${Buffer.from("opencode:" + password).toString("base64")}`,
@@ -60,6 +76,7 @@ async function service(t: TestContext, config: Record<string, unknown>) {
     if (!res.ok) throw new Error(`${path} HTTP ${res.status}: ${(await res.text()).slice(0, 250)}`)
     return (res.status === 204 ? undefined : await res.json()) as T
   }
+  return { api, configure, home, stop }
 }
 
 const mcpFlags = (process.env.TEST_MCP_FLAGS ?? "mcp_skills").split(",").filter(Boolean)
@@ -117,7 +134,7 @@ for (const [profile, settings] of Object.entries(profiles)) {
           if (method === "resources/templates/list") return { resourceTemplates: [] }
         })
       })
-      const get = await service(t, {
+      const { api: get } = await service(t, {
         ...settings,
         mcp: { servers: { probe: { type: "remote", url: `${server}/mcp`, oauth: false } } },
       })
@@ -145,11 +162,40 @@ for (const [profile, settings] of Object.entries(profiles)) {
   )
 }
 
+const suite = "opencode-mcp-extensions"
+const latest = `${suite}@latest`
+const packedVersion = process.env.TEST_PLUGIN_VERSION
+const tarball = process.env.TEST_PLUGIN_TARBALL
+const updateVersion = process.env.TEST_PLUGIN_UPDATE_VERSION
+const updateTarball = process.env.TEST_PLUGIN_UPDATE_TARBALL
+const testSuite = cli && process.env.TEST_OPENCODE_NATIVE_ONLY !== "1"
+type Service = Awaited<ReturnType<typeof service>>
+type PluginInfo = {
+  id?: string
+  source: { type: "package"; target: string; version?: string; outdated?: boolean } | { type: "local" | "builtin" }
+  features: { server?: true; gui?: true }
+  state: { status: string; error?: string }
+}
+type Bundle = { data: { code: string; revision: string; options: unknown } }
+function loadSuite(api: Service["api"], version?: string, target = latest) {
+  return until(async () => {
+    const { data } = await api<{ data: PluginInfo[] }>("/api/plugin")
+    const plugin = data.find(
+      (item) => item.id === suite || (item.source.type === "package" && item.source.target === target),
+    )
+    if (plugin?.state.status === "failed") assert.fail(JSON.stringify(plugin))
+    if (plugin?.state.status !== "active") return
+    if (!version || (plugin.source.type === "package" && plugin.source.version === version)) return plugin
+  }, 15000)
+}
+
 test(
-  "installed OpenCode resolves all six plugin packages and connects a server selected by card",
-  { skip: !cli || process.env.TEST_OPENCODE_NATIVE_ONLY === "1" },
+  "clean OpenCode loads the suite idle, then applies extension options and serves its Desktop bundle",
+  { skip: !testSuite },
   async (t) => {
+    const requests: string[] = []
     const url = await http(t, (req, res) => {
+      requests.push(req.url ?? "")
       if (req.url === "/card")
         return json(res, {
           $schema: "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json",
@@ -166,7 +212,6 @@ test(
         return method === "tools/list" ? { tools: [] } : undefined
       })
     })
-    const names = ["server-cards", "client-credentials", "enterprise-auth", "tasks", "apps", "events"]
     const target = `${url}/mcp`
     const base = { issuer: url, clientId: "test-app", secretEnv: "MCP_TEST_FIXTURE_SECRET" }
     const options: Record<string, object> = {
@@ -191,9 +236,40 @@ test(
       },
       events: { servers: { relay: { upstream: { url: target } } } },
     }
-    const get = await service(t, {
-      plugins: names.map((name) => ({ package: pluginPath(name), options: options[name] ?? {} })),
+    const registry =
+      tarball && packedVersion ? await npmRegistry(t, suite, [{ version: packedVersion, tarball }]) : undefined
+    const targetPackage = registry ? latest : resolve(".")
+    const { api: get, configure } = await service(
+      t,
+      { plugins: [{ package: targetPackage }] },
+      { registry: registry?.url },
+    )
+    const plugin = await loadSuite(get)
+    assert.deepEqual(plugin.features, { server: true, gui: true })
+    if (registry) {
+      assert.deepEqual(plugin.source, { type: "package", target: latest, version: packedVersion })
+      assert.deepEqual(registry.downloads, [packedVersion])
+    }
+    const gui = () => get<Bundle>(`/api/plugin/gui?id=${suite}`)
+    const initial = (await gui()).data
+    assert.deepEqual(initial.options, {})
+    assert.equal(initial.code, await readFile(distFile("gui-experimental.cjs"), "utf8"))
+    assert.deepEqual((await get<ServerList>("/api/mcp")).data, [])
+    assert.deepEqual(requests, [])
+    const pending = () => get("/api/rpc/mcp-tasks/pending", { input: { sessionID: "ses_probe" } })
+    const view = () => get("/api/rpc/mcp-apps/view", { input: {} })
+    assert.deepEqual(await pending(), { output: { forms: [], checking: [] } })
+    await assert.rejects(view(), /rpc\.invalid_input/)
+
+    const configured = { ...options, apps: false }
+    await configure({ plugins: [{ package: targetPackage, options: configured }] })
+    const changed = await until(async () => {
+      const { data } = await gui()
+      if (data.revision !== initial.revision) return data
     })
+    assert.deepEqual(changed.options, configured)
+    await assert.rejects(view(), /rpc\.unavailable/)
+    assert.deepEqual(await pending(), { output: { forms: [], checking: [] } })
     const connected = async () =>
       (await get<ServerList>("/api/mcp")).data.filter((s) => s.status.status === "connected").map((s) => s.name)
     await until(async () => (await connected()).length === 4, 12000).catch(async (error) => {
@@ -205,13 +281,6 @@ test(
       throw error
     })
     assert.deepEqual((await connected()).sort(), ["card", "machine", "relay", "sso"])
-    const loaded = (await get<{ data: { id?: string; state: { status: string } }[] }>("/api/plugin")).data
-    for (const name of names)
-      assert.equal(
-        loaded.find((p) => p.id === `mcp-${name}`)?.state.status,
-        "active",
-        `Missing or inactive ${name}: ${JSON.stringify(loaded.filter((p) => p.state.status === "failed"))}`,
-      )
     const session = await get<{ data: { id: string } }>("/api/session", {
       permissions: [{ action: "mcp_card_*", resource: "*", effect: "allow" }],
     })
@@ -220,6 +289,63 @@ test(
     await until(async () => (await connected()).includes("chosen"))
     await get(command, { name: "mcp-card-forget", text: "chosen" })
     assert.ok(!(await connected()).includes("chosen"))
+
+    const onlyApps = {
+      "server-cards": false,
+      "client-credentials": false,
+      "enterprise-auth": false,
+      tasks: false,
+      events: false,
+    }
+    await configure({ plugins: [{ package: targetPackage, options: onlyApps }] })
+    await until(async () => (await gui()).data.revision !== changed.revision)
+    assert.deepEqual((await gui()).data.options, onlyApps)
+    await assert.rejects(pending(), /rpc\.unavailable/)
+    await assert.rejects(view(), /rpc\.invalid_input/)
+    await until(async () => (await get<ServerList>("/api/mcp")).data.length === 0)
+    await assert.rejects(get(command, { name: "mcp-card-connect", text: "chosen test org.example/probe" }), /404/)
+  },
+)
+
+test(
+  "OpenCode installs packed revisions by name, follows @latest on startup and keeps exact pins",
+  { skip: !testSuite || !tarball || !packedVersion || !updateTarball || !updateVersion },
+  async (t) => {
+    const registry = await npmRegistry(t, suite, [
+      { version: packedVersion!, tarball: tarball! },
+      { version: updateVersion!, tarball: updateTarball! },
+    ])
+    const latestConfig = { plugins: [{ package: latest, options: { tasks: false } }] }
+    const first = await service(t, latestConfig, { registry: registry.url })
+    const before = await loadSuite(first.api, packedVersion)
+    assert.deepEqual(before.source, { type: "package", target: latest, version: packedVersion })
+    const { data: oldGui } = await first.api<Bundle>(`/api/plugin/gui?id=${suite}`)
+    await first.stop()
+
+    registry.promote(updateVersion!)
+    const pinnedTarget = `${suite}@${packedVersion}`
+    const pin = await service(t, { plugins: [{ package: pinnedTarget }] }, { registry: registry.url })
+    const pinned = await loadSuite(pin.api, packedVersion, pinnedTarget)
+    assert.deepEqual(pinned.source, { type: "package", target: pinnedTarget, version: packedVersion })
+    const checked = await pin.api<{ data: PluginInfo[] }>("/api/plugin/check", { target: pinnedTarget })
+    assert.deepEqual(checked.data.find((item) => item.id === suite)?.source, pinned.source)
+
+    const following = await service(t, latestConfig, { home: first.home, registry: registry.url })
+    try {
+      await loadSuite(following.api, updateVersion)
+      const checkedLatest = await following.api<{ data: PluginInfo[] }>("/api/plugin/check", { target: latest })
+      const source = checkedLatest.data.find((item) => item.id === suite)?.source
+      assert.equal(source?.type, "package")
+      assert.equal(source.target, latest)
+      assert.equal(source.version, updateVersion)
+      assert.equal(source.outdated, undefined)
+      assert.deepEqual(registry.downloads, [packedVersion, packedVersion, updateVersion])
+      const { data: newGui } = await following.api<Bundle>(`/api/plugin/gui?id=${suite}`)
+      assert.notEqual(newGui.revision, oldGui.revision)
+      assert.deepEqual(newGui.options, { tasks: false })
+    } finally {
+      await following.stop()
+    }
   },
 )
 
@@ -249,7 +375,7 @@ for (const [profile, settings] of Object.entries(profiles)) {
           "www-authenticate": `Bearer resource_metadata="${url}/.well-known/oauth-protected-resource"`,
         })
       })
-      const get = await service(t, {
+      const { api: get } = await service(t, {
         ...settings,
         mcp: {
           servers: {

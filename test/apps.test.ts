@@ -1,9 +1,14 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import apps from "../src/apps.ts"
 import type { AppView } from "../src/apps/rpc.ts"
 import { call, context, discovery, http, mcp, prefix } from "./helpers.ts"
 import { allowedCsp, policy } from "../src/apps/csp.ts"
+
+test("the suite reports unknown extensions and invalid options", async () => {
+  await assert.rejects(context({ app: {} }).load(), /Unknown MCP extension "app"/)
+  await assert.rejects(context({ apps: true }).load(), /MCP extension "apps" options must be an object or false/)
+  await assert.rejects(context({ apps: { servers: [] } }).load(), /MCP extension "apps" failed to load/)
+})
 
 test("App network policy intersects the resource declaration and configured exact HTTPS origins", () => {
   const csp = allowedCsp(
@@ -40,8 +45,8 @@ test("Apps: server metadata, HTML, private result, visibility and session-bound 
         }
     }),
   )
-  const ctx = context({ servers: { charts: { url } } })
-  t.after(await ctx.load(apps))
+  const ctx = context({ apps: { servers: { charts: { url } } } })
+  t.after(await ctx.load())
   const tools: { name: string }[] = JSON.parse(await ctx.run("mcp_apps_list", { server: "charts" }))
   assert.deepEqual(
     tools.map((t) => t.name),
@@ -87,8 +92,8 @@ test("Apps: legacy tools can declare a view without a server capability; modern 
       if (method === "tools/call") return { content: [{ type: "text", text: "Chart ready" }] }
     }),
   )
-  const ctx = context({ servers: { legacy: { url: `${url}/legacy` }, modern: { url: `${url}/modern` } } })
-  t.after(await ctx.load(apps))
+  const ctx = context({ apps: { servers: { legacy: { url: `${url}/legacy` }, modern: { url: `${url}/modern` } } } })
+  t.after(await ctx.load())
   assert.deepEqual(JSON.parse(await ctx.run("mcp_apps_list", { server: "legacy" })), [
     { name: "chart", inputSchema: { type: "object" } },
   ])

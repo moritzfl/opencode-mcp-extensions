@@ -4,14 +4,12 @@
   "workspaces": {
     "": {
       "name": "opencode-mcp-extensions",
-      "dependencies": {
-        "@opencode/plugin": "2.4.4",
-      },
       "devDependencies": {
         "@modelcontextprotocol/client": "2.4.0",
         "@modelcontextprotocol/ext-apps": "2.0.4",
         "@modelcontextprotocol/ext-tasks": "0.2.3",
         "@modelcontextprotocol/server": "2.4.0",
+        "@opencode/plugin": "2.4.4",
         "@types/bun": "1.4.4",
         "@types/node": "^22.0.0",
         "effect": "4.1.0",

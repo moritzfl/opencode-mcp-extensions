@@ -1,6 +1,5 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import tasks from "../src/tasks.ts"
 import type { Json } from "../src/shared/types.ts"
 import { questionAnswer, questionForm, requestCode } from "../src/tasks/choices.ts"
 import type { PendingForms, TaskForm } from "../src/tasks/rpc.ts"
@@ -41,14 +40,14 @@ test("durable task: detach, restore, human input, completion and session isolati
     }),
   )
   const store = new Map<string, Json>(),
-    options = { servers: { review: { url } } }
+    options = { tasks: { servers: { review: { url } } } }
   const first = context(options, store),
-    stop = await first.load(tasks)
+    stop = await first.load()
   const { handle } = JSON.parse(await first.run("mcp_task_start", { server: "review", tool: "report", arguments: {} }))
   await stop()
   const polls = () => methods.filter((x) => x === "tasks/get").length
   const second = context(options, store)
-  const stopSecond = await second.load(tasks)
+  const stopSecond = await second.load()
   await assert.rejects(second.run("mcp_task_status", { handle }, "ses_other"), /Unknown task/)
   await until(() => second.messages.some((m) => m.text.includes("Continue?")))
   const before = polls()
@@ -57,7 +56,7 @@ test("durable task: detach, restore, human input, completion and session isolati
   assert.equal(second.messages.length, 1)
 
   const restored = context(options, store)
-  t.after(await restored.load(tasks))
+  t.after(await restored.load())
   const after = polls()
   await until(() => polls() >= after + 2)
   assert.deepEqual(restored.messages, [])
@@ -114,8 +113,8 @@ test("native task forms preserve server labels, scope replies to the session, an
       }
     }),
   )
-  const ctx = context({ servers: { research: { url } } })
-  t.after(await ctx.load(tasks))
+  const ctx = context({ tasks: { servers: { research: { url } } } })
+  t.after(await ctx.load())
   const sessionID = "ses_native"
   const { handle } = JSON.parse(
     await ctx.run("mcp_task_start", { server: "research", tool: "research", arguments: {} }, sessionID),

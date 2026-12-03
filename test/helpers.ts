@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net"
 import type { TestContext } from "node:test"
 import { setTimeout as delay } from "node:timers/promises"
 import { resolve } from "node:path"
+import { pathToFileURL } from "node:url"
 import { Client, SERVER_INFO_META_KEY, type ClientCapabilities } from "@modelcontextprotocol/client"
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio"
 import type { Plugin } from "@opencode/plugin"
@@ -14,8 +15,8 @@ export const version = "2026-07-28"
 export const prefix = `${SERVER_INFO_META_KEY.split("/")[0]}/`
 export const info = { name: "fixture", version: "1" }
 
-export function pluginPath(name: string, file = "") {
-  return resolve(process.env.TEST_PLUGIN_DIST ?? "dist", `mcp-${name}`, file)
+export function distFile(file: string) {
+  return resolve(process.env.TEST_PLUGIN_DIST ?? "dist", file)
 }
 
 const complete = { resultType: "complete", ttlMs: 10000, cacheScope: "private" }
@@ -129,6 +130,7 @@ function registry<T extends { name: string }>(map: Map<string, T>) {
 export function context(options: unknown, store = new Map<string, Json>()) {
   const tools = new Map<string, Tool>(),
     commands = new Map<string, Command>()
+  const servers = new Map<string, unknown>()
   const messages: { text: string }[] = [],
     permissions: { action: string }[] = []
   const handlers: Record<string, Handler> = {}
@@ -139,6 +141,11 @@ export function context(options: unknown, store = new Map<string, Json>()) {
     location: { directory: process.cwd() },
     tool: registry(tools),
     command: registry(commands),
+    mcp: {
+      transform: async (
+        fn: (editor: { get(name: string): unknown; set(name: string, config: unknown): void }) => void,
+      ) => fn({ get: (name) => servers.get(name), set: (name, config) => servers.set(name, config) }),
+    },
     permission: {
       assert: async (req: { action: string }) => {
         permissions.push(req)
@@ -168,7 +175,8 @@ export function context(options: unknown, store = new Map<string, Json>()) {
     host,
     messages,
     permissions,
-    async load(plugin: Plugin.Plugin) {
+    async load() {
+      const { default: plugin }: { default: Plugin.Plugin } = await import(pathToFileURL(distFile("server.js")).href)
       const stop = await plugin.setup(host)
       assert.equal(typeof stop, "function")
       return stop!
