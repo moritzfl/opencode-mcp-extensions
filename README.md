@@ -1,60 +1,51 @@
 # MCP extensions for OpenCode
 
-Six independently loadable plugins targeting the newest 2.x release of OpenCode. Five add MCP extensions; the sixth adapts **poll and webhook** delivery to OpenCode's existing MCP Events push support. No OpenCode fork, model provider, or global installation is required.
-
-| Plugin directory under `dist/` | What it adds                                                                                             |
-| ------------------------------ | -------------------------------------------------------------------------------------------------------- |
-| `mcp-server-cards`             | Fetch Server Cards or AI Catalogs and register explicitly selected Streamable HTTP endpoints.            |
-| `mcp-client-credentials`       | Remote MCP servers authenticated with the OAuth machine grant, using a client secret or private-key JWT. |
-| `mcp-enterprise-auth`          | Use an existing enterprise OIDC sign-in: ID token → ID-JAG → MCP access token.                           |
-| `mcp-tasks`                    | Run remote `2026-07-28` MCP Tasks, answer in Desktop, and recover handles after a restart.               |
-| `mcp-apps`                     | Run MCP App tools and render their views inline in Desktop replies.                                      |
-| `mcp-events`                   | Let native OpenCode event automations consume poll-only and webhook-only event types.                    |
-
-**Skills over MCP is native since [OpenCode 2.4.2, November 26, 2026](https://github.com/anomalyco/opencode/releases/tag/v2.4.2).** Set `"experimental": { "mcp_skills": true }`. The [implementation](https://github.com/anomalyco/opencode/pull/66201) merged November 25. For a server that already delivers **push** Events, configure the server directly; no relay is needed.
-
-The [plugin-free host tests](test/opencode.test.ts) check which extensions OpenCode advertises with default and experimental settings. The native MCP client uses push delivery for event watches and authorization-code and refresh-token grants for interactive OAuth. Static bearer headers and pre-registered OAuth clients already work without these plugins.
+Six configurable MCP extensions in one plugin for OpenCode 2.4.4 and newer. Five add MCP extensions; the sixth adapts **poll and webhook** delivery to OpenCode's existing MCP Events push support.
 
 ## Install from npm
 
-Install the prebuilt package with Node.js 22.12 or newer. This example uses a dedicated directory on macOS or Linux:
+Add the package to `opencode.jsonc`. Use the **global** config (`~/.config/opencode/opencode.jsonc`) for the Apps and Tasks UI in OpenCode Desktop.
 
-```sh
-npm install --prefix "$HOME/.local/share/opencode-mcp-extensions" opencode-mcp-extensions@0.1.0
+```json
+{
+  "plugins": [{ "package": "opencode-mcp-extensions@latest" }]
+}
 ```
 
-Add the directories for the extensions you want to `plugins` in `opencode.jsonc`. Replace `/Users/you` with your home directory in this example. To enable the Desktop UI for Apps or Tasks, add those entries to your **global** `opencode.jsonc`. The auth helpers and Events relay need `node` on the OpenCode service's `PATH`.
+OpenCode installs the package and [follows npm updates](https://opencode.ai/docs/plugins#manage) with `@latest`. Replace `latest` with an exact published version to pin it. Installing alone opens no MCP connections and starts no relays. Configured auth helpers and Events relays need Node.js 22.12 or newer on the OpenCode service's `PATH`.
+
+## Configure the extensions
+
+| Option key           | What it adds                                                                                             |
+| -------------------- | -------------------------------------------------------------------------------------------------------- |
+| `server-cards`       | Fetch Server Cards or AI Catalogs and register explicitly selected Streamable HTTP endpoints.            |
+| `client-credentials` | Remote MCP servers authenticated with the OAuth machine grant, using a client secret or private-key JWT. |
+| `enterprise-auth`    | Use an existing enterprise OIDC sign-in: ID token → ID-JAG → MCP access token.                           |
+| `tasks`              | Run remote `2026-07-28` MCP Tasks, answer in Desktop, and recover handles after a restart.               |
+| `apps`               | Run MCP App tools and render their views inline in Desktop replies.                                      |
+| `events`             | Let native OpenCode event automations consume poll-only and webhook-only event types.                    |
+
+Put each extension's settings under its key in `options`. Omitted extensions use empty settings. Set a key to `false` to disable that extension, including its Desktop UI when disabled in the global config.
 
 ```jsonc
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
     {
-      "package": "/Users/you/.local/share/opencode-mcp-extensions/node_modules/opencode-mcp-extensions/dist/mcp-server-cards",
+      "package": "opencode-mcp-extensions@latest",
       "options": {
-        "sources": { "protocolsoup": { "type": "domain", "url": "https://protocolsoup.com" } },
+        "server-cards": {
+          "sources": { "protocolsoup": { "type": "domain", "url": "https://protocolsoup.com" } },
+        },
+        "tasks": { "servers": { "reports": { "url": "https://reports.example.com/mcp" } } },
+        "events": false,
       },
-    },
-    {
-      "package": "/Users/you/.local/share/opencode-mcp-extensions/node_modules/opencode-mcp-extensions/dist/mcp-tasks",
-      "options": { "servers": { "reports": { "url": "https://reports.example.com/mcp" } } },
     },
   ],
 }
 ```
 
-OpenCode loads each directory as a separate plugin. Keep its server entry, helpers, and GUI bundle together.
-
-## Build from source
-
-```sh
-bun install --frozen-lockfile
-bun run build
-```
-
-Use the resulting `dist/mcp-*` directories in the same `plugins` configuration. Relative paths such as `./dist/mcp-tasks` are resolved from the config file.
-
-## Configure the extensions
+**Skills over MCP is native since [OpenCode 2.4.2](https://github.com/anomalyco/opencode/releases/tag/v2.4.2).** Set `"experimental": { "mcp_skills": true }`. OpenCode also supports push Events, interactive OAuth, and static bearer headers directly.
 
 ### Server Cards
 
@@ -62,7 +53,7 @@ Use the resulting `dist/mcp-*` directories in the same `plugins` configuration. 
 
 With the ProtocolSoup source above, run `/mcp-card-connect protocolsoup protocolsoup com.protocolsoup/protocol-sandbox`, then ask OpenCode to call `list_protocols` on `protocolsoup`. The command saves the resolved URL for this location; `/mcp-card-forget protocolsoup` removes it. An optional last argument selects a zero-based remote entry. Live tools and capabilities come from the MCP connection.
 
-For managed configuration, headers, or URL templates, choose the card and endpoint in plugin options. The endpoint pin prevents a changed card from redirecting future connections or credentials.
+For managed configuration, headers, or URL templates, choose the card and endpoint under `options.server-cards`. The endpoint pin prevents a changed card from redirecting future connections or credentials.
 
 ```jsonc
 {
@@ -82,9 +73,9 @@ For managed configuration, headers, or URL templates, choose the card and endpoi
 
 ### Machine and enterprise authorization
 
-The auth plugins register **ordinary OpenCode MCP servers**. Their stdio helper obtains the remote HTTP token and forwards MCP messages, so tools, prompts, resources and native permission checks keep working. Use a unique server name, without a duplicate `mcp.servers` entry. The plugin configuration contains credential **source names**; tokens stay in the helper process. Set environment variables for the OpenCode **service**.
+The auth extensions register **ordinary OpenCode MCP servers**. Their stdio helper obtains the remote HTTP token and forwards MCP messages, so tools, prompts, resources and native permission checks keep working. Use a unique server name, without a duplicate `mcp.servers` entry. The plugin configuration contains credential **source names**; tokens stay in the helper process. Set environment variables for the OpenCode **service**.
 
-Machine grant (`mcp-client-credentials` options):
+Machine grant (`options.client-credentials`):
 
 ```jsonc
 {
@@ -105,7 +96,7 @@ Machine grant (`mcp-client-credentials` options):
 
 For signed assertions replace `secretEnv` with `"privateKeyEnv": "REPORTS_SIGNING_KEY"` (PEM) and optionally `"algorithm": "ES256"` (default `RS256`).
 
-Enterprise grant (`mcp-enterprise-auth` options):
+Enterprise grant (`options.enterprise-auth`):
 
 ```jsonc
 {
@@ -131,7 +122,7 @@ Your SSO login agent supplies the OIDC ID token. The file is reread for each exc
 
 ### Tasks and Apps
 
-These plugins own their extension-enabled upstream connection. Supply `options.servers` as in the configuration example above. Supported entries:
+These extensions own their upstream connections. Set `options.tasks.servers` or `options.apps.servers`. Supported entries:
 
 ```jsonc
 {
@@ -163,11 +154,33 @@ Use `{"action":"decline"}` or `{"action":"cancel"}` instead to decline. The clie
 
 The answer command handles input after the server issues a task handle. A synchronous request for input before task creation is reported to the caller.
 
-**Apps:** `mcp_apps_list` shows model-visible App tools and `mcp_apps_open` calls one. To see the interactive view, have the assistant include the returned `mcp-app` fenced block verbatim in its reply. OpenCode Desktop renders that block in the conversation; the generic tool row does not display the interactive view. TUI and standalone web users can ask for the text summary. The view receives the original input and private result metadata. Calls from the view are restricted to app-visible tools on the originating server and checked against the session's normal tool permissions. Views run in an opaque-origin iframe behind a separate sandbox proxy. Bundled scripts, styles and data assets work by default. For external assets or APIs, set `options.allowedOrigins` to exact HTTPS origins, e.g. `["https://assets.example.com"]`; only origins also requested by the resource's CSP are granted. Device permissions and host navigation are disabled.
+![OpenCode Desktop Question panel showing three ways to interpret Python](docs/screenshots/04-task-input.png)
+
+<details>
+<summary>Task completion and Yes/No screenshots</summary>
+
+![Completed research task and its report in the originating conversation](docs/screenshots/05-task-completed.png)
+
+![Yes/No Question panel showing No selected and a separate Dismiss action](docs/screenshots/08-task-yes-no.png)
+
+</details>
+
+**Apps:** `mcp_apps_list` shows model-visible App tools and `mcp_apps_open` calls one. To see the interactive view, have the assistant include the returned `mcp-app` fenced block verbatim in its reply. OpenCode Desktop renders that block in the conversation; the generic tool row does not display the interactive view. TUI and standalone web users can ask for the text summary. The view receives the original input and private result metadata. Calls from the view are restricted to app-visible tools on the originating server and checked against the session's normal tool permissions. Views run in an opaque-origin iframe behind a separate sandbox proxy. Bundled scripts, styles and data assets work by default. For external assets or APIs, set `options.apps.allowedOrigins` to exact HTTPS origins, e.g. `["https://assets.example.com"]`; only origins also requested by the resource's CSP are granted. Device permissions and host navigation are disabled.
+
+![Inline Scenario Modeler in OpenCode Desktop showing 5% growth and $63.4K projected end MRR](docs/screenshots/01-scenario-modeler.png)
+
+<details>
+<summary>Interactive Scenario Modeler and System Monitor screenshots</summary>
+
+![Scenario Modeler after moving the growth slider to 20%, showing $329K projected end MRR](docs/screenshots/02-scenario-interaction.png)
+
+![Inline System Monitor showing live CPU and memory readings](docs/screenshots/03-system-monitor.png)
+
+</details>
 
 ### Events: poll and webhook delivery
 
-Give the adapter its own native MCP server name and use that name in OpenCode's **event** automation trigger. Its `events/list` offers the supported upstream types as push; existing automations handle delivery, cursor persistence and resumption. The adapter registers no event-triggered action on installation. Use the upstream server directly for push-only event types.
+Under `options.events`, give the adapter its own native MCP server name and use that name in OpenCode's **event** automation trigger. Its `events/list` offers the supported upstream types as push; existing automations handle delivery, cursor persistence and resumption. The adapter registers no event-triggered action on installation. Use the upstream server directly for push-only event types.
 
 ```jsonc
 {
@@ -186,11 +199,18 @@ Give the adapter its own native MCP server name and use that name in OpenCode's 
 
 For polling, omit `webhook`. For webhooks, forward the public HTTPS path **unchanged** to `127.0.0.1:9178` on the host running the relay. Each configured relay with webhooks needs its own port. The relay generates a signing secret per subscription, verifies Standard Webhooks signatures and timestamps, answers verification challenges, renews the server-granted lease, and unsubscribes on cancellation. `prefer` chooses the mode when an upstream type offers both; the other configured mode is used when only that one is available.
 
+<details>
+<summary>Native OpenCode automation screenshots: polling and webhook delivery</summary>
+
+![OpenCode event automation showing output from a polled clock tick](docs/screenshots/06-event-poll.png)
+
+![OpenCode event automation showing output from a signed deployment webhook](docs/screenshots/07-event-webhook.png)
+
+</details>
+
 ## Verification
 
-The source, helpers, Desktop UI, build and tests are TypeScript. The server uses OpenCode V2's plugin API, public JSON Schemas for tool inputs and the Desktop RPC contract, and the MCP SDK's own wire validators. Zod is a transitive dependency of the MCP SDKs; this project does not import it or depend on the OpenCode V1 SDK.
-
-`bun run test` builds all six packages and tests against local MCP, authorization and webhook endpoints. Set `TEST_OPENCODE` to the path to an OpenCode binary matching the SDK pin in [`package.json`](package.json) to include the clean-host negotiation and plugin-loading tests. They run private servers with isolated homes, without changing your configuration.
+`bun run test` builds the plugin and tests against mocked MCP, authorization, and webhook endpoints on loopback. Set `TEST_OPENCODE` to an OpenCode binary matching the SDK version in [`package.json`](package.json) to also test on a clean host. Set `TEST_CHROMIUM` to a Chrome or Chromium executable to test the compiled Desktop bundle in a browser.
 
 ```sh
 bun run typecheck
@@ -198,19 +218,15 @@ bun run format:check
 TEST_OPENCODE="$(command -v opencode)" bun run test
 ```
 
-Set `TEST_CHROMIUM` to a Chrome or Chromium executable to also run the compiled Desktop renderer and an official MCP App client together in a browser.
-
-See [live interoperability and Desktop screenshots](docs/live-verification.md) for the endpoint and workflow tested for each plugin.
-
 ### Release verification
 
-`npm pack` rebuilds the plugins and smoke-tests a real tarball in a clean npm install. The smoke check loads all six server entries, resolves both Desktop bundles, and runs the auth and event helpers against local fixtures. Supply `TEST_OPENCODE` and `TEST_CHROMIUM` to exercise the installed package against the matching OpenCode release and the Apps browser fixture.
+`npm pack` rebuilds and smoke-tests a real tarball. With `TEST_OPENCODE`, a clean host installs it by name from a local npm registry fixture, checks per-extension options and Desktop discovery, and exercises `@latest` and an exact pin. With `TEST_CHROMIUM`, the packed Desktop bundle is tested against the browser fixtures.
 
 ```sh
 TEST_OPENCODE="$(command -v opencode)" npm pack --dry-run
 ```
 
-The package contains the built plugin directories, [release notes](CHANGELOG.md), live verification artifacts, and bundled third-party notices.
+The package contains the built server and Desktop entries, the auth and relay helpers, [release notes](CHANGELOG.md), screenshots, and bundled third-party notices.
 
 ## Upstream drift checks
 

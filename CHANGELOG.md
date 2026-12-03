@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Install and update all six extensions through one `opencode-mcp-extensions` package entry in OpenCode. Configure or disable each extension in its own options block.
+
 ## [0.1.0] - 2026-12-03
 
 ### Added
