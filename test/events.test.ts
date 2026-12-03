@@ -6,7 +6,7 @@ import { once } from "node:events"
 import { fromJsonSchema, type Client } from "@modelcontextprotocol/client"
 import { receiver } from "../src/events/webhook.ts"
 import { eventList } from "../src/events/protocol.ts"
-import { discovery, http, mcp, prefix, stdio, until } from "./helpers.ts"
+import { discovery, http, mcp, pluginPath, prefix, stdio, until } from "./helpers.ts"
 
 const capabilities = { extensions: { [prefix + "events"]: {} } }
 function subscribe(client: Client, name: string) {
@@ -80,7 +80,7 @@ test("poll relay advances the cursor only after the last event of a batch", asyn
   )
   const client = await stdio(
     t,
-    "dist/mcp-events/relay.js",
+    pluginPath("events", "relay.js"),
     "OPENCODE_MCP_EVENTS_CONFIG",
     { upstream: { url } },
     capabilities,
@@ -168,7 +168,7 @@ test("webhook-only server: signed handshake, delivery, lease renewal and unsubsc
   )
   const client = await stdio(
     t,
-    "dist/mcp-events/relay.js",
+    pluginPath("events", "relay.js"),
     "OPENCODE_MCP_EVENTS_CONFIG",
     { upstream: { url }, webhook: { publicBase: "https://fixture.example/hooks/", port } },
     capabilities,

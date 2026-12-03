@@ -13,6 +13,11 @@ import type { Json } from "../src/shared/types.ts"
 export const version = "2026-07-28"
 export const prefix = `${SERVER_INFO_META_KEY.split("/")[0]}/`
 export const info = { name: "fixture", version: "1" }
+
+export function pluginPath(name: string, file = "") {
+  return resolve(process.env.TEST_PLUGIN_DIST ?? "dist", `mcp-${name}`, file)
+}
+
 const complete = { resultType: "complete", ttlMs: 10000, cacheScope: "private" }
 export function discovery(extensions: ClientCapabilities["extensions"]) {
   return {

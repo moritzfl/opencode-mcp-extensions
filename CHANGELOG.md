@@ -1,0 +1,21 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-03
+
+### Added
+
+- Discover and connect remote MCP servers from Server Cards and AI Catalogs.
+- Connect MCP servers with OAuth Client Credentials or Enterprise-Managed Authorization.
+- Run durable MCP Tasks and answer short choices in Desktop's Question panel or with numbered replies in the TUI and ACP clients.
+- Render interactive MCP Apps inside Desktop conversations.
+- Use poll-only and webhook-only MCP Events in OpenCode's native event automations.
+
+[Unreleased]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/moritzfl/opencode-mcp-extensions/commits/v0.1.0

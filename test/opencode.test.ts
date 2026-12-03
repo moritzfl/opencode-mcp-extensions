@@ -2,11 +2,11 @@ import { spawn } from "node:child_process"
 import { once } from "node:events"
 import { mkdtemp, mkdir, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
+import { join } from "node:path"
 import { randomBytes, createHash } from "node:crypto"
 import assert from "node:assert/strict"
 import { test, type TestContext } from "node:test"
-import { discovery, http, json, mcp, prefix, until } from "./helpers.ts"
+import { discovery, http, json, mcp, pluginPath, prefix, until } from "./helpers.ts"
 import { authExtensions } from "../src/auth/transport.ts"
 
 const cli = process.env.TEST_OPENCODE
@@ -192,7 +192,7 @@ test(
       events: { servers: { relay: { upstream: { url: target } } } },
     }
     const get = await service(t, {
-      plugins: names.map((name) => ({ package: resolve(`dist/mcp-${name}`), options: options[name] ?? {} })),
+      plugins: names.map((name) => ({ package: pluginPath(name), options: options[name] ?? {} })),
     })
     const connected = async () =>
       (await get<ServerList>("/api/mcp")).data.filter((s) => s.status.status === "connected").map((s) => s.name)

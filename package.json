@@ -1,13 +1,46 @@
 {
   "name": "opencode-mcp-extensions",
   "version": "0.1.0",
-  "private": true,
+  "packageManager": "bun@1.4.4",
+  "description": "Six independently loadable MCP extension plugins for OpenCode 2.x",
   "type": "module",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/moritzfl/opencode-mcp-extensions.git"
+  },
+  "homepage": "https://github.com/moritzfl/opencode-mcp-extensions#readme",
+  "bugs": {
+    "url": "https://github.com/moritzfl/opencode-mcp-extensions/issues"
+  },
+  "keywords": [
+    "opencode",
+    "mcp",
+    "model-context-protocol",
+    "plugins"
+  ],
+  "files": [
+    "CHANGELOG.md",
+    "dist/mcp-*/package.json",
+    "dist/mcp-*/server.js",
+    "dist/mcp-*/proxy.js",
+    "dist/mcp-*/relay.js",
+    "dist/mcp-*/gui-experimental.cjs",
+    "dist/THIRD-PARTY-NOTICES.txt",
+    "docs/live-verification.md",
+    "docs/screenshots/*.png"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
   "engines": {
     "node": ">=22.12"
   },
   "scripts": {
     "build": "bun scripts/build.ts",
+    "smoke": "bun scripts/smoke.ts",
+    "prepack": "bun run build && bun run smoke",
     "test": "bun run build && node --experimental-strip-types --test test/*.test.ts",
     "drift:spec": "bun scripts/drift.ts spec",
     "drift:opencode": "bun scripts/drift.ts opencode",
@@ -17,20 +50,21 @@
     "format:check": "prettier --check ."
   },
   "dependencies": {
+    "@opencode/plugin": "2.4.4"
+  },
+  "devDependencies": {
     "@modelcontextprotocol/client": "2.4.0",
     "@modelcontextprotocol/ext-apps": "2.0.4",
     "@modelcontextprotocol/ext-tasks": "0.2.3",
     "@modelcontextprotocol/server": "2.4.0",
-    "effect": "4.1.0"
-  },
-  "devDependencies": {
-    "@opencode/plugin": "2.4.4",
+    "@types/bun": "1.4.4",
     "@types/node": "^22.0.0",
+    "effect": "4.1.0",
+    "esbuild": "^0.28.0",
     "playwright-core": "1.65.2",
     "prettier": "3.10.1",
-    "typescript": "7.0.2",
-    "esbuild": "^0.28.0",
     "solid-js": "^1.9.20",
+    "typescript": "7.0.2",
     "vite": "7.3.8",
     "vite-plugin-solid": "^2.11.10"
   }

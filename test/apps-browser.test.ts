@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises"
 import { test } from "node:test"
 import { chromium } from "playwright-core"
 import { build } from "esbuild"
-import { http } from "./helpers.ts"
+import { http, pluginPath } from "./helpers.ts"
 
 test(
   "built Desktop renderer: two isolated frames, SDK handshake, tool input, result and App callback",
@@ -22,7 +22,7 @@ test(
     const [host, view, plugin] = await Promise.all([
       bundle("test/fixtures/desktop-host.ts"),
       bundle("test/fixtures/app-view.ts"),
-      readFile("dist/mcp-apps/gui-experimental.cjs", "utf8"),
+      readFile(pluginPath("apps", "gui-experimental.cjs"), "utf8"),
     ])
     const hostPath = "/host.js"
     const files: Record<string, [string, string]> = {
