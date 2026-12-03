@@ -24,9 +24,10 @@ test(
       bundle("test/fixtures/app-view.ts"),
       readFile("dist/mcp-apps/gui-experimental.cjs", "utf8"),
     ])
+    const hostPath = "/host.js"
     const files: Record<string, [string, string]> = {
-      "/": ["text/html", '<!doctype html><body><script src="/host.js"></script></body>'],
-      "/host.js": ["text/javascript", host],
+      "/": ["text/html", `<!doctype html><body><script src="${hostPath}"></script></body>`],
+      [hostPath]: ["text/javascript", host],
       "/plugin.cjs": ["text/javascript", plugin],
       "/view.html": [
         "text/html",

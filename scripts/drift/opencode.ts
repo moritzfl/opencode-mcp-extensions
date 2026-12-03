@@ -7,7 +7,7 @@ const relevant = /\bmcp\b|model context protocol|server cards?|id-jag/i
 
 /** Read the public flag registry as data; never import or evaluate upstream code. */
 function mcpFlags(text: string): Record<string, string> {
-  const body = /^export const registry\s*=\s*\{([\s\S]*?)^\}/m.exec(text)?.[1]?.trim()
+  const body = /^export const registry\s*=\s*\{([\s\S]*?)^\}/mu.exec(text)?.[1]?.trim()
   if (!body) throw new Error(`Cannot find the experimental flag registry in ${registry}.`)
   const entry = /\s*([a-z][a-z0-9_]*)\s*:\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)')\s*(?:,|$)/gy
   const flags: Record<string, string> = {}
@@ -24,7 +24,7 @@ function mcpFlags(text: string): Record<string, string> {
 
 function flagGroups(text: string, name: string) {
   // A flag can change from local-only or explicit opt-in without being renamed.
-  const declarations = text.matchAll(/export const (\w+)[^=\n]*=\s*(?:new Set\(\s*)?\[([^\]]*)\]/g)
+  const declarations = text.matchAll(/export const (\w+)[^=\n]*=\s*(?:new Set\(\s*)?\[([^\]]*)\]/gu)
   return [...declarations]
     .filter(([, , keys]) => [...keys.matchAll(/["'](\w+)["']/g)].some(([, key]) => key === name))
     .map(([, group]) => group)

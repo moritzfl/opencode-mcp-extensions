@@ -99,7 +99,7 @@ export function connection(cards: readonly Card[], choice: Omit<typeof selection
   if (found.length !== 1) throw new Error(`Expected exactly one card named ${choice.name}.`)
   const remote = found[0].remotes?.[choice.remote ?? 0]
   if (remote?.type !== "streamable-http") throw new Error("Choose a Streamable HTTP endpoint from the card.")
-  const value = remote.url.replace(/\{(\w+)\}/g, (_, key) => {
+  const value = remote.url.replace(/\{(\w+)\}/gu, (_, key) => {
     const input = remote.variables?.[key]
     const value = input?.value ?? choice.variables?.[key] ?? input?.default
     if (!input || input.isSecret || !value || (input.choices && !input.choices.includes(value)))

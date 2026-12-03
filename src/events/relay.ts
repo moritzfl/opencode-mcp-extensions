@@ -142,6 +142,10 @@ downstream.onmessage = async (frame) => {
   const id = frame.id
   const respond = (result: Record<string, unknown>) =>
     downstream.send({ jsonrpc: "2.0", id, result: { resultType: "complete", ...result } })
+  const reject = async (code: number, message: string) => {
+    if (pool.signal.aborted) return
+    await downstream.send({ jsonrpc: "2.0", id, error: { code, message } }).catch(() => {})
+  }
   try {
     if (method === "server/discover")
       return await respond({
@@ -158,7 +162,7 @@ downstream.onmessage = async (frame) => {
         ttlMs: 30000,
         cacheScope: "private",
       })
-    if (method !== "events/stream") throw Object.assign(new Error("Method not found."), { code: -32601 })
+    if (method !== "events/stream") return await reject(-32601, "Method not found.")
     const abort = new AbortController()
     running.set(id, abort)
     try {
@@ -168,17 +172,8 @@ downstream.onmessage = async (frame) => {
     }
     await respond({})
   } catch (error) {
-    if (!pool.signal.aborted)
-      await downstream
-        .send({
-          jsonrpc: "2.0",
-          id,
-          error: {
-            code: object(error) && typeof error.code === "number" && Number.isInteger(error.code) ? error.code : -32603,
-            message: message(error),
-          },
-        })
-        .catch(() => {})
+    const code = object(error) && typeof error.code === "number" && Number.isInteger(error.code) ? error.code : -32603
+    await reject(code, message(error))
   }
 }
 downstream.onclose = async () => {

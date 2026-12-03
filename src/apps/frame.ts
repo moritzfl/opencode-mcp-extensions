@@ -62,7 +62,7 @@ export function mountFrame(frame: HTMLIFrameElement, view: AppView, api: ViewApi
       if (!closed) {
         frame.addEventListener("load", onLoad)
         // Sandboxed data: URLs trigger a Chromium origin check under Desktop's oc: scheme.
-        frame.srcdoc = `<!doctype html><html data-host-origin="${encodeURIComponent(location.origin)}">${__MCP_SANDBOX_HTML__}</html>`
+        frame.srcdoc = `<!doctype html><html lang="en" data-host-origin="${encodeURIComponent(location.origin)}">${__MCP_SANDBOX_HTML__}</html>`
       }
     })
     .catch((error) => {

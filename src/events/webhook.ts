@@ -61,7 +61,10 @@ export async function receiver(config: { publicBase: string; port: number }) {
         return
       }
       const data: unknown = JSON.parse(body.toString("utf8"))
-      if (!object(data)) throw new Error("Expected an event or control envelope.")
+      if (!object(data)) {
+        res.writeHead(400).end()
+        return
+      }
       if (data.type === "verification") {
         const challenge = S.decodeUnknownSync(text.check(S.isMaxLength(4096)))(data.challenge)
         res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ challenge }))

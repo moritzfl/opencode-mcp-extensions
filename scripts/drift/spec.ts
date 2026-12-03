@@ -11,7 +11,7 @@ function catalog(markdown: string): CatalogEntry[] {
     let sawTable = false
     for (const line of section.split("\n")) {
       if (!line.trimStart().startsWith("|") || /^\s*\|\s*(?:Extension\s*\||:?-+)/i.test(line)) continue
-      const row = /^\s*\|\s*\[([^\]]+)\]\(([^)]+)\)\s*\|\s*([^|]+)\|/.exec(line)
+      const row = /^\s*\|\s*\[([^\]]+)\]\(([^)]+)\)\s*\|\s*([^|]+)\|/u.exec(line)
       if (!row) throw new Error(`Cannot parse extension catalog row: ${line}`)
       sawTable = true
       const stage = row[3].replaceAll("*", "").trim()
