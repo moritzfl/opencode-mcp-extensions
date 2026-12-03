@@ -124,7 +124,7 @@ function registry<T extends { name: string }>(map: Map<string, T>) {
 export function context(options: unknown, store = new Map<string, Json>()) {
   const tools = new Map<string, Tool>(),
     commands = new Map<string, Command>()
-  const messages: { text: string; id?: string }[] = [],
+  const messages: { text: string }[] = [],
     permissions: { action: string }[] = []
   const handlers: Record<string, Handler> = {}
   // Test host implements exactly the plugin domains exercised by these fixtures.
@@ -149,8 +149,8 @@ export function context(options: unknown, store = new Map<string, Json>()) {
       }),
     },
     session: {
-      synthetic: async (req: { text: string; id?: string }) => {
-        if (!messages.some((m) => m.id && m.id === req.id)) messages.push(req)
+      synthetic: async (req: { text: string }) => {
+        messages.push(req)
       },
     },
   } as unknown as Plugin.Context

@@ -36,6 +36,7 @@ const recordSchema = S.Struct({
   binding: S.String,
   sessionID: S.String,
   pollIntervalMs: S.Number,
+  notifiedInput: S.optionalKey(S.String),
 })
 type TaskRecord = typeof recordSchema.Type
 const handleInput = input<{ handle: string }>({ handle: { type: "string", format: "uuid" } })
@@ -101,6 +102,7 @@ export default Plugin.define({
     }
     async function follow(record: TaskRecord) {
       let delay = waitTime(record.pollIntervalMs)
+      let notifiedInput = record.notifiedInput
       while (!pool.signal.aborted) {
         await sleep(delay, undefined, { signal: pool.signal, ref: false })
         if (record.binding !== binding(record.server)) return
@@ -110,6 +112,8 @@ export default Plugin.define({
           if (state.status === "working") continue
           const input = state.status === "input_required"
           const change = fingerprint([record.handle, state.status, input ? state.inputRequests : "terminal"])
+          // OpenCode can resume the session even when it deduplicates the message ID.
+          if (input && change === notifiedInput) continue
           await ctx.session.synthetic({
             sessionID: record.sessionID,
             id: `msg_${change}`,
@@ -122,6 +126,8 @@ export default Plugin.define({
             await ctx.storage.remove(storeKey(record.handle))
             return
           }
+          notifiedInput = change
+          await ctx.storage.set(storeKey(record.handle), asJson({ ...record, notifiedInput }))
         } catch (error) {
           if (pool.signal.aborted) return
           // The upstream task no longer exists, typically because its TTL elapsed.
