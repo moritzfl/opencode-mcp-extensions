@@ -1,10 +1,58 @@
-import { createEffect, onCleanup } from "solid-js"
-import { Plugin } from "@opencode/plugin/gui"
+import { createEffect, createMemo, onCleanup } from "solid-js"
+import { Plugin, Style } from "@opencode/plugin/gui"
 import { object } from "../shared/types.ts"
-import { FORM_SOURCE, TaskForms, type PendingForms } from "./rpc.ts"
+import { questionAnswer, questionForm } from "./choices.ts"
+import { FORM_SOURCE, TaskForms, type PendingForms, type TaskForm } from "./rpc.ts"
+
+const questionDock = '[data-component="session-question-dock"]'
 
 export default Plugin.define({
+  i18n: {
+    en: { "tasks.yes": "Yes", "tasks.no": "No" },
+    de: { "tasks.yes": "Ja", "tasks.no": "Nein" },
+  },
   setup(ctx) {
+    const closedGroup = createMemo(() => {
+      const session = ctx.sessions.current()
+      if (!session) return
+      const forms: readonly TaskForm[] = session.server.data.session.form.list(session.id, session.location) ?? []
+      const form = forms.find(({ metadata }) =>
+        ["question", "mcp-elicitation", "websearch.provider"].includes(String(metadata?.kind)),
+      )
+      const label = form?.fields[0].description
+      if (form?.metadata?.source === FORM_SOURCE && form.metadata.closedChoices === true && label)
+        return `[data-slot="question-options"][aria-label=${CSS.escape(label)}]`
+    })
+    // OpenCode 2.4.4 ignores `custom: false` in its Question renderer. Its
+    // option group exposes the question as aria-label; scope the style to it.
+    ctx.add(Style, () => {
+      const group = closedGroup()
+      if (group) return `${questionDock} ${group} [data-custom="true"] { display: none; }`
+    })
+    window.addEventListener(
+      "keydown",
+      (event) => {
+        const selector = closedGroup()
+        if (!selector || event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey)
+          return
+        if (!(event.target instanceof Element)) return
+        const group = event.target.closest(questionDock)?.querySelector(selector)
+        if (!group || group.hasAttribute("inert")) return
+        const options = group.querySelectorAll<HTMLElement>('[data-slot="question-option"]:not([data-custom="true"])')
+        const last = options[options.length - 1]
+        if (!last) return
+        // The host still counts the hidden row in its number and focus shortcuts.
+        if (event.key === String(options.length + 1)) event.preventDefault()
+        if (!group.contains(event.target)) return
+        if (event.key === "End") {
+          event.preventDefault()
+          last.focus()
+        }
+        if ((event.key === "ArrowDown" || event.key === "ArrowRight") && last.contains(event.target))
+          event.preventDefault()
+      },
+      { capture: true, signal: ctx.signal },
+    )
     createEffect(() => {
       const session = ctx.sessions.current()
       const location = session?.location
@@ -54,7 +102,8 @@ export default Plugin.define({
             : undefined
           if (!detail) {
             try {
-              await native.create({ ...form, sessionID }, reads)
+              const question = questionForm(form, { yes: ctx.t("tasks.yes"), no: ctx.t("tasks.no") })
+              await native.create({ ...question, sessionID }, reads)
               presented.add(form.id)
               continue
             } catch (error) {
@@ -65,7 +114,13 @@ export default Plugin.define({
           }
           if (reads.signal.aborted || detail.state.status === "pending") continue
           await rpc.reply(
-            { ...key, handle, ...(detail.state.status === "answered" ? { answer: detail.state.answer } : {}) },
+            {
+              ...key,
+              handle,
+              ...(detail.state.status === "answered"
+                ? { answer: questionAnswer(form, detail, detail.state.answer) }
+                : {}),
+            },
             { location },
           )
         }

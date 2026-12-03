@@ -2,8 +2,11 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import tasks from "../src/tasks.ts"
 import type { Json } from "../src/shared/types.ts"
-import type { PendingForms } from "../src/tasks/rpc.ts"
+import { questionAnswer, questionForm } from "../src/tasks/choices.ts"
+import type { PendingForms, TaskForm } from "../src/tasks/rpc.ts"
 import { context, discovery, http, mcp, prefix, until } from "./helpers.ts"
+
+const labels = { yes: "Yes", no: "No" }
 
 test("durable task: detach, restore, human input, completion and session isolation", async (t) => {
   const methods: string[] = []
@@ -130,7 +133,19 @@ test("native task forms preserve server labels, scope replies to the session, an
     ],
     custom: false,
   })
-  const reply = { sessionID, handle, formID: selected.form.id, answer: { meaning: "programming" } }
+  const native = questionForm(selected.form, labels)
+  assert.equal(native.id, selected.form.id)
+  assert.equal(native.metadata?.kind, "question")
+  assert.deepEqual(JSON.parse(JSON.stringify(native.fields[0])), {
+    ...selected.form.fields[0],
+    description: "Which Python?",
+  })
+  const reply = {
+    sessionID,
+    handle,
+    formID: native.id,
+    answer: questionAnswer(selected.form, native, { meaning: "programming" }),
+  }
   assert.deepEqual((await ctx.rpc<PendingForms>("pending", { sessionID: "ses_other" })).forms, [])
   await ctx.rpc("reply", { ...reply, sessionID: "ses_other" })
   await assert.rejects(ctx.rpc("reply", { ...reply, answer: { meaning: "invalid" } }), /does not match/)
@@ -138,4 +153,57 @@ test("native task forms preserve server labels, scope replies to the session, an
   await Promise.all([ctx.rpc("reply", reply), ctx.rpc("reply", reply)])
   assert.deepEqual(responses, [{ "choose meaning": { action: "accept", content: { meaning: "programming" } } }])
   assert.deepEqual((await pending()).forms, [])
+})
+
+test("short task questions preserve booleans and leave larger or mixed forms to the native form", () => {
+  const original: TaskForm = {
+    id: "frm_task",
+    title: "Task needs input",
+    metadata: { kind: "mcp-elicitation", message: "Notify you when this task finishes?" },
+    fields: [{ key: "notify", type: "boolean", required: true, default: true }],
+  }
+  const question = questionForm(original, labels)
+  assert.deepEqual(question.fields[0], {
+    key: "notify",
+    title: undefined,
+    type: "string",
+    description: "Notify you when this task finishes?",
+    required: true,
+    custom: false,
+    options: [
+      { value: "true", label: "Yes" },
+      { value: "false", label: "No" },
+    ],
+  })
+  assert.deepEqual(questionAnswer(original, question, { notify: "false" }), { notify: false })
+  assert.deepEqual(questionAnswer(original, question, { notify: "true" }), { notify: true })
+  assert.deepEqual(questionAnswer(original, question, {}), {})
+  assert.deepEqual(questionAnswer(original, original, { notify: false }), { notify: false })
+
+  const contextual: TaskForm = {
+    ...original,
+    fields: [{ ...original.fields[0], description: "Uses desktop notifications." }],
+  }
+  assert.equal(
+    questionForm(contextual, labels).fields[0].description,
+    "Notify you when this task finishes?\n\nUses desktop notifications.",
+  )
+
+  const many: TaskForm = {
+    ...original,
+    fields: [
+      {
+        key: "choice",
+        type: "string",
+        options: Array.from({ length: 6 }, (_, index) => ({
+          value: String(index),
+          label: `Choice ${index + 1}`,
+        })),
+        custom: false,
+      },
+    ],
+  }
+  const mixed: TaskForm = { ...original, fields: [original.fields[0], { key: "notes", type: "string" }] }
+  assert.equal(questionForm(many, labels), many)
+  assert.equal(questionForm(mixed, labels), mixed)
 })
