@@ -7,7 +7,7 @@ Six independently loadable plugins targeting the newest 2.x release of OpenCode.
 | `mcp-server-cards`            | Fetch Server Cards or AI Catalogs and register explicitly selected Streamable HTTP endpoints.            |
 | `mcp-client-credentials`      | Remote MCP servers authenticated with the OAuth machine grant, using a client secret or private-key JWT. |
 | `mcp-enterprise-auth`         | Use an existing enterprise OIDC sign-in: ID token → ID-JAG → MCP access token.                           |
-| `mcp-tasks`                   | Start, follow, answer and cancel remote `2026-07-28` MCP Tasks; recover handles after a restart.         |
+| `mcp-tasks`                   | Run remote `2026-07-28` MCP Tasks, answer in Desktop, and recover handles after a restart.               |
 | `mcp-apps`                    | Run MCP App tools and render their views inline in Desktop replies.                                      |
 | `mcp-events`                  | Let native OpenCode event automations consume poll-only and webhook-only event types.                    |
 
@@ -24,7 +24,7 @@ bun install --frozen-lockfile
 bun run build
 ```
 
-In `opencode.jsonc`, add only the directories you want. Use absolute paths for global configuration; the examples below use project-relative paths. Put the Apps plugin in **global** `opencode.jsonc` to load its Desktop renderer. The build produces a prebundled server entry and any helper or GUI bundle in each directory. Keep each built directory together if you move it.
+In `opencode.jsonc`, add only the directories you want. Use absolute paths for global configuration; the examples below use project-relative paths. To enable the Desktop UI for Apps or Tasks, load those plugins in **global** `opencode.jsonc`. The build produces a prebundled server entry and any helper or GUI bundle in each directory. Keep each built directory together if you move it.
 
 ```jsonc
 {
@@ -130,7 +130,11 @@ These plugins own their extension-enabled upstream connection. Supply `options.s
 
 For remote servers you can also use either `auth` object above. `headersFromEnv` supplies **whole** header values. These connections do not reuse OpenCode's browser OAuth sessions. Listing a server separately in native `mcp.servers` opens a second connection.
 
-**Tasks:** `mcp_task_tools` lists available tools and argument schemas. `mcp_task_start` either returns the ordinary result or saves a task handle. The plugin polls at the server's suggested interval and sends completion or input requests to the originating OpenCode session. `mcp_task_status` and `mcp_task_cancel` take the handle. OpenCode must have the location loaded to poll; stored tasks resume when it loads again. An upstream TTL can expire during downtime. Human elicitation is answered with:
+**Tasks:** `mcp_task_tools` lists available tools and argument schemas. `mcp_task_start` either returns the ordinary result or saves a task handle. The plugin polls at the server's suggested interval and sends completion or input requests to the originating OpenCode session. `mcp_task_status` and `mcp_task_cancel` take the handle. OpenCode must have the location loaded to poll; stored tasks resume when it loads again. An upstream TTL can expire during downtime.
+
+Open the originating session in Desktop to answer supported requests in OpenCode's native form. Select or enter values, then click **Submit**. **Dismiss** cancels the input request. The assistant can explain the question; only the person using the form supplies the answer.
+
+For clients without the Desktop form, or for a request the form cannot display, use:
 
 ```text
 /mcp-task-answer <handle> <input-key> {"action":"accept","content":{"approved":true}}

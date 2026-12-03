@@ -29,20 +29,24 @@ for (const file of (await readdir("src")).filter((file) => file.endsWith(".ts"))
   const exports: Record<string, string> = { ".": "./server.js" }
   if (existsSync(`src/${plugin}/gui.tsx`)) {
     exports["./gui-experimental"] = "./gui-experimental.cjs"
-    const sandbox = await build({
-      entryPoints: [`src/${plugin}/sandbox.ts`],
-      bundle: true,
-      format: "iife",
-      platform: "browser",
-      write: false,
-      minify: true,
-    })
-    const script = sandbox.outputFiles[0].text.replaceAll("</script", "<\\/script")
-    // Keep the Desktop URL out of the child document's inherited base URL.
-    const html = `<head><base href="about:blank"><style>html,body{margin:0;height:100%}</style></head><body><script>${script}</script></body>`
+    const define: Record<string, string> = {}
+    if (plugin === "apps") {
+      const sandbox = await build({
+        entryPoints: ["src/apps/sandbox.ts"],
+        bundle: true,
+        format: "iife",
+        platform: "browser",
+        write: false,
+        minify: true,
+      })
+      const script = sandbox.outputFiles[0].text.replaceAll("</script", "<\\/script")
+      // Keep the Desktop URL out of the child document's inherited base URL.
+      const html = `<head><base href="about:blank"><style>html,body{margin:0;height:100%}</style></head><body><script>${script}</script></body>`
+      define.__MCP_SANDBOX_HTML__ = JSON.stringify(html)
+    }
     await buildGui({
       configFile: false,
-      define: { __MCP_SANDBOX_HTML__: JSON.stringify(html) },
+      define,
       plugins: [gui({ entry: `src/${plugin}/gui.tsx`, outFile: `${directory}/gui-experimental.cjs` })],
       esbuild: { jsx: "automatic" },
       build: { emptyOutDir: false },

@@ -12,6 +12,7 @@ import {
   CancelTaskResultV2Schema,
   ElicitResultV2Schema,
   type DetailedTaskV2,
+  type ElicitResultV2,
 } from "@modelcontextprotocol/ext-tasks/core/v2"
 import { Schema as S } from "effect"
 import { servers, strict } from "./shared/config.ts"
@@ -20,6 +21,8 @@ import { object, asJson, message, type Args, type PermissionCall, type ToolCall 
 import { input } from "./shared/schema.ts"
 import { argumentHeaders } from "./shared/headers.ts"
 import { taskWire } from "./tasks/wire.ts"
+import { taskForm } from "./tasks/forms.ts"
+import { TaskForms, type PendingForms } from "./tasks/rpc.ts"
 
 const initial = {
   parse(value: unknown) {
@@ -39,6 +42,12 @@ const recordSchema = S.Struct({
   notifiedInput: S.optionalKey(S.String),
 })
 type TaskRecord = typeof recordSchema.Type
+type TaskWatch = {
+  record: TaskRecord
+  forms?: NonNullable<ReturnType<typeof taskForm>>[]
+  answered: Set<string>
+  submitting: Map<string, Promise<void>>
+}
 const handleInput = input<{ handle: string }>({ handle: { type: "string", format: "uuid" } })
 const requestMeta = (sessionID: string) => ({ "ai.opencode/sessionID": sessionID })
 const waitTime = (ms?: number) => Math.max(500, Math.min(2_147_483_647, ms ?? 3000))
@@ -55,8 +64,45 @@ export default Plugin.define({
       { capabilities: { elicitation: { form: {}, url: {} } } },
     )
     const prefix = `tasks:${fingerprint([ctx.location.directory, ctx.location.workspaceID])}:`
-    const running = new Map<string, Promise<void>>()
+    const running = new Map<string, { task: TaskWatch; done: Promise<void> }>()
     const channels = new WeakMap<Awaited<ReturnType<typeof pool.get>>, ReturnType<typeof taskWire>>()
+    const forms = await ctx.rpc.register(TaskForms, {
+      async pending(input) {
+        const { sessionID } = input as { sessionID: string }
+        const result: PendingForms = { forms: [], checking: [] }
+        for (const { task } of running.values()) {
+          if (task.record.sessionID !== sessionID) continue
+          const { handle } = task.record
+          if (task.forms) result.forms.push(...task.forms.map(({ form }) => ({ handle, form })))
+          else result.checking.push(handle)
+        }
+        return asJson(result)
+      },
+      async reply(input) {
+        const { sessionID, handle, formID, answer } = input as {
+          sessionID: string
+          handle: string
+          formID: string
+          answer?: Record<string, unknown>
+        }
+        const task = running.get(handle)?.task
+        const prompt = task?.forms?.find(({ form }) => form.id === formID)
+        if (task?.record.sessionID !== sessionID || !prompt) return {}
+        const reply = ElicitResultV2Schema.parse(
+          answer === undefined
+            ? { action: "cancel" }
+            : { action: "accept", ...(prompt.acknowledgement ? {} : { content: answer }) },
+        )
+        await respond(await check(handle, { sessionID }), prompt.key, reply, formID)
+        return {}
+      },
+    })
+    function setForms(task: TaskWatch, next: NonNullable<TaskWatch["forms"]>) {
+      const prev = task.forms
+      if (prev?.length === next.length && next.every(({ form }, i) => form.id === prev[i].form.id)) return
+      task.forms = next
+      void forms.events.emit("changed", { sessionID: task.record.sessionID }).catch(() => {})
+    }
     async function wire(server: string) {
       const client = await pool.get(server)
       if (client.getProtocolEra() !== "modern") throw new Error("MCP Tasks requires the 2026-07-28 protocol revision.")
@@ -100,7 +146,50 @@ export default Plugin.define({
       if (state.status === "input_required") return JSON.stringify(state.inputRequests)
       return state.statusMessage ?? state.status
     }
-    async function follow(record: TaskRecord) {
+    async function respond(record: TaskRecord, key: string, reply: ElicitResultV2, formID?: string) {
+      const task = running.get(record.handle)?.task
+      if (task?.answered.has(key)) return
+      const current = task?.submitting.get(key)
+      if (current) return current
+      const submit = (async () => {
+        const state = await snapshot(record, pool.signal)
+        const pending =
+          state.status === "input_required" && Object.hasOwn(state.inputRequests, key)
+            ? state.inputRequests[key]
+            : undefined
+        if (pending?.method !== "elicitation/create") {
+          if (formID) return
+          throw new Error("No pending elicitation with that key.")
+        }
+        if (formID && taskForm(record, key, pending.params)?.form.id !== formID) return
+        const schema = pending.params.requestedSchema
+        if (
+          reply.action === "accept" &&
+          object(schema) &&
+          (await fromJsonSchema(schema)["~standard"].validate(reply.content ?? {})).issues
+        )
+          throw new Error("The response does not match the requested form.")
+        const inputResponses = InputResponsesV2Schema.parse({ [key]: reply })
+        await rpc(record, "tasks/update", UpdateTaskResultV2Schema, { inputResponses }, pool.signal)
+        if (task) {
+          task.answered.add(key)
+          setForms(task, task.forms?.filter((prompt) => prompt.key !== key) ?? [])
+        }
+        await ctx.session.synthetic({
+          sessionID: record.sessionID,
+          text: `Sent response to MCP task ${record.handle}.`,
+          resume: false,
+        })
+      })()
+      task?.submitting.set(key, submit)
+      try {
+        await submit
+      } finally {
+        task?.submitting.delete(key)
+      }
+    }
+    async function follow(task: TaskWatch) {
+      const { record } = task
       let delay = waitTime(record.pollIntervalMs)
       let notifiedInput = record.notifiedInput
       while (!pool.signal.aborted) {
@@ -109,6 +198,16 @@ export default Plugin.define({
         try {
           const state = await snapshot(record, pool.signal)
           delay = waitTime(state.pollIntervalMs ?? record.pollIntervalMs)
+          setForms(
+            task,
+            state.status === "input_required"
+              ? Object.entries(state.inputRequests).flatMap(([key, request]) => {
+                  if (request.method !== "elicitation/create" || task.answered.has(key)) return []
+                  const prompt = taskForm(record, key, request.params)
+                  return prompt ? [prompt] : []
+                })
+              : [],
+          )
           if (state.status === "working") continue
           const input = state.status === "input_required"
           const change = fingerprint([record.handle, state.status, input ? state.inputRequests : "terminal"])
@@ -146,14 +245,16 @@ export default Plugin.define({
     }
     function watch(record: TaskRecord) {
       if (!running.has(record.handle)) {
-        running.set(
-          record.handle,
-          follow(record)
-            .catch((error) => {
-              if (!pool.signal.aborted) console.error(`MCP task ${record.handle}: ${message(error)}`)
-            })
-            .finally(() => running.delete(record.handle)),
-        )
+        const task: TaskWatch = { record, answered: new Set(), submitting: new Map() }
+        const done = follow(task)
+          .catch((error) => {
+            if (!pool.signal.aborted) console.error(`MCP task ${record.handle}: ${message(error)}`)
+          })
+          .finally(() => {
+            running.delete(record.handle)
+            setForms(task, [])
+          })
+        running.set(record.handle, { task, done })
       }
     }
     const names = Object.keys(config)
@@ -235,8 +336,8 @@ export default Plugin.define({
         return { content: "Cancellation requested." }
       })
     })
-    // Elicitation is a human interaction. Only the user's explicit slash command
-    // can answer it; an agent tool must not approve its own pending request.
+    // The command is the fallback for clients without the Desktop form bridge.
+    // Do not register an agent tool that can answer its own elicitation.
     await ctx.command.transform((editor) =>
       editor.add({
         name: "mcp-task-answer",
@@ -245,25 +346,8 @@ export default Plugin.define({
           const match = /^(\S+)\s+(\S+)\s+([\s\S]+)$/.exec(prompt.text.trim())
           if (!match) throw new Error('Usage: /mcp-task-answer <handle> <key> {"action":"accept","content":{...}}')
           const [, handle, key, json] = match
-          const record = await check(handle, { sessionID })
-          const state = await snapshot(record, pool.signal)
-          if (
-            state.status !== "input_required" ||
-            !Object.hasOwn(state.inputRequests, key) ||
-            state.inputRequests[key].method !== "elicitation/create"
-          )
-            throw new Error("No pending elicitation with that key.")
           const reply = ElicitResultV2Schema.parse(JSON.parse(json))
-          const schema = state.inputRequests[key].params.requestedSchema
-          if (
-            reply.action === "accept" &&
-            object(schema) &&
-            (await fromJsonSchema(schema)["~standard"].validate(reply.content ?? {})).issues
-          )
-            throw new Error("The response does not match the requested form.")
-          const inputResponses = InputResponsesV2Schema.parse({ [key]: reply })
-          await rpc(record, "tasks/update", UpdateTaskResultV2Schema, { inputResponses }, pool.signal)
-          await ctx.session.synthetic({ sessionID, text: `Sent response to MCP task ${handle}.`, resume: false })
+          await respond(await check(handle, { sessionID }), key, reply)
         },
       }),
     )
@@ -278,7 +362,7 @@ export default Plugin.define({
     } while (after)
     return async () => {
       await pool.close()
-      await Promise.allSettled([...running.values()])
+      await Promise.allSettled([...running.values()].map(({ done }) => done))
     }
   },
 })

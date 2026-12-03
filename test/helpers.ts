@@ -139,7 +139,12 @@ export function context(options: unknown, store = new Map<string, Json>()) {
         permissions.push(req)
       },
     },
-    rpc: { register: async (_: unknown, impl: Record<string, Handler>) => Object.assign(handlers, impl) },
+    rpc: {
+      register: async (_: unknown, impl: Record<string, Handler>) => {
+        Object.assign(handlers, impl)
+        return { events: { emit: async () => {} } }
+      },
+    },
     storage: {
       get: async (key: string) => store.get(key),
       set: async (key: string, v: Json) => store.set(key, structuredClone(v)),
