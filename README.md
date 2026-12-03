@@ -177,6 +177,8 @@ TEST_OPENCODE="$(command -v opencode)" bun run test
 
 Set `TEST_CHROMIUM` to a Chrome or Chromium executable to also run the compiled Desktop renderer and an official MCP App client together in a browser.
 
+See [live interoperability and Desktop screenshots](docs/live-verification.md) for the endpoint and workflow tested for each plugin.
+
 ## Upstream drift checks
 
 [MCP upstream drift](.github/workflows/drift.yml) runs daily at **05:17 UTC** on GitHub Actions and accepts a manual **Run workflow**. Each check reports independently:
