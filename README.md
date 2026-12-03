@@ -1,5 +1,9 @@
 # MCP extensions for OpenCode
 
+[![Latest npm version](https://img.shields.io/npm/v/opencode-mcp-extensions?logo=npm&label=latest)](https://www.npmjs.com/package/opencode-mcp-extensions)
+[![npm downloads](https://img.shields.io/npm/dt/opencode-mcp-extensions?logo=npm&label=downloads)](https://www.npmjs.com/package/opencode-mcp-extensions)
+[![GitHub stars](https://img.shields.io/github/stars/moritzfl/opencode-mcp-extensions?style=flat&logo=github&label=stars)](https://github.com/moritzfl/opencode-mcp-extensions/stargazers)
+
 Six configurable MCP extensions in one plugin for OpenCode 2.4.4 and newer. Five add MCP extensions; the sixth adapts **poll and webhook** delivery to OpenCode's existing MCP Events push support.
 
 ## Install from npm
