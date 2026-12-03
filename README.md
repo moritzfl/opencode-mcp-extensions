@@ -1,6 +1,6 @@
 # MCP extensions for OpenCode
 
-Six independently loadable plugins targeting **OpenCode 2.4.4**. Five add MCP extensions; the sixth adapts **poll and webhook** delivery to OpenCode's existing MCP Events push support. No OpenCode fork, model provider, or global installation is required.
+Six independently loadable plugins targeting the newest 2.x release of OpenCode. Five add MCP extensions; the sixth adapts **poll and webhook** delivery to OpenCode's existing MCP Events push support. No OpenCode fork, model provider, or global installation is required.
 
 | Build directory under `dist/` | What it adds                                                                                             |
 | ----------------------------- | -------------------------------------------------------------------------------------------------------- |
@@ -13,7 +13,7 @@ Six independently loadable plugins targeting **OpenCode 2.4.4**. Five add MCP ex
 
 **Skills over MCP is native since [OpenCode 2.4.2, November 26, 2026](https://github.com/anomalyco/opencode/releases/tag/v2.4.2).** Set `"experimental": { "mcp_skills": true }`. The [implementation](https://github.com/anomalyco/opencode/pull/66201) merged November 25. For a server that already delivers **push** Events, configure the server directly; no relay is needed.
 
-In [OpenCode 2.4.4's MCP client](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/core/src/mcp/client.ts#L418-L432), Events and Skills are the only advertised extensions. The client [requires push](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/core/src/mcp/client.ts#L710-L718) for event watches. Its [native OAuth client](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/core/src/mcp/oauth.ts#L193-L202) uses authorization-code and refresh-token grants. Static bearer headers and pre-registered OAuth clients already work without these plugins.
+The [plugin-free host tests](test/opencode.test.ts) check which extensions OpenCode advertises with default and experimental settings. The native MCP client uses push delivery for event watches and authorization-code and refresh-token grants for interactive OAuth. Static bearer headers and pre-registered OAuth clients already work without these plugins.
 
 ## Build and load
 
@@ -167,7 +167,7 @@ For polling, omit `webhook`. For webhooks, forward the public HTTPS path **uncha
 
 The source, helpers, Desktop UI, build and tests are TypeScript. The server uses OpenCode V2's plugin API, public JSON Schemas for tool inputs and the Desktop RPC contract, and the MCP SDK's own wire validators. Zod is a transitive dependency of the MCP SDKs; this project does not import it or depend on the OpenCode V1 SDK.
 
-`bun run test` builds all six packages and tests against local MCP, authorization and webhook endpoints. Set `TEST_OPENCODE` to the path to an OpenCode 2.4.4 binary to include the clean-host negotiation and plugin-loading tests. They run private servers with isolated homes, without changing your configuration.
+`bun run test` builds all six packages and tests against local MCP, authorization and webhook endpoints. Set `TEST_OPENCODE` to the path to an OpenCode binary matching the SDK pin in [`package.json`](package.json) to include the clean-host negotiation and plugin-loading tests. They run private servers with isolated homes, without changing your configuration.
 
 ```sh
 bun run typecheck
@@ -176,3 +176,17 @@ TEST_OPENCODE="$(command -v opencode)" bun run test
 ```
 
 Set `TEST_CHROMIUM` to a Chrome or Chromium executable to also run the compiled Desktop renderer and an official MCP App client together in a browser.
+
+## Upstream drift checks
+
+[MCP upstream drift](.github/workflows/drift.yml) runs daily at **05:17 UTC** on GitHub Actions and accepts a manual **Run workflow**. Each check reports independently:
+
+| Local command            | What triggers review                                                                                                                                                                                                                                                                                          |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bun run drift:spec`     | A new or promoted Beta/Stable extension in the [official MCP catalog](https://modelcontextprotocol.io/extensions/overview), a changed method or published extension specification, or a new or revised dated core protocol. Draft and Experimental publications are excluded.                                 |
+| `bun run drift:opencode` | Changes to the latest stable V2 tag **or** the development branch: MCP-related experimental flags, negotiation and transport code, extension identifiers, wire methods and SDK dependencies. Source changes are leads for review, not proof of support.                                                       |
+| `bun run drift:probe`    | A real, plugin-free copy of the newest V2 release behaves differently. It checks advertised extensions, their settings, Skills registration and card requests with default flags and again with experimental flags enabled. It also checks whether native OAuth performs a headless client-credentials grant. |
+
+The source checks resolve live Git refs on every run. They exit `0` for no relevant changes, `1` for drift (with changed items and upstream comparison links), and `2` if the check could not complete. They cache Git objects locally; `DRIFT_CACHE_DIR` overrides the cache directory. The runtime probe installs the exact tagged CLI temporarily through npm, or accepts `TEST_OPENCODE` pointing at that release.
+
+After reviewing a source report, run `bun run drift:spec --write-baseline` or `bun run drift:opencode --write-baseline` and inspect the diff in [`drift/`](drift/). For a runtime change, verify the new behavior before updating the expectations in [`test/opencode.test.ts`](test/opencode.test.ts). The scheduled workflow cannot update baselines or disable plugins.

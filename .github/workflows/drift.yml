@@ -1,0 +1,50 @@
+name: MCP upstream drift
+
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: MCP published specifications
+            command: drift:spec
+          - name: OpenCode release and development source
+            command: drift:opencode
+          - name: OpenCode default and experimental behavior
+            command: drift:probe
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v6
+        if: matrix.command == 'drift:probe'
+        with:
+          node-version: "24"
+      - run: bun install --frozen-lockfile
+      - name: Run check
+        id: check
+        shell: bash
+        env:
+          CHECK: ${{ matrix.command }}
+        run: bun run "$CHECK" 2>&1 | tee "$RUNNER_TEMP/drift-report.txt"
+      - name: Publish report
+        if: ${{ !cancelled() && steps.check.outcome != 'skipped' }}
+        shell: bash
+        run: |
+          {
+            echo '```text'
+            cat "$RUNNER_TEMP/drift-report.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
