@@ -58,6 +58,7 @@ const card = S.Struct({
       S.Struct({
         type: S.Literals(["streamable-http", "sse"]),
         url: text,
+        supportedProtocolVersions: S.optionalKey(S.Array(S.String)),
         headers: S.optionalKey(
           S.Array(S.Struct({ ...variable.fields, name: text, isRequired: S.optionalKey(S.Boolean) })),
         ),
@@ -68,7 +69,7 @@ const card = S.Struct({
 })
 const parseCard = S.decodeUnknownSync(card)
 type Card = typeof card.Type
-type Registration = { type: "remote"; url: string; headers?: Record<string, string> }
+type Registration = { type: "remote"; url: string; protocol?: "2026-07-28"; headers?: Record<string, string> }
 
 export async function discover(source: typeof sourceConfig.Type, signal?: AbortSignal): Promise<Card[]> {
   const base = endpoint(source.url)
@@ -116,7 +117,11 @@ export function connection(cards: readonly Card[], choice: Omit<typeof selection
     else if (!header.isSecret && literal && !literal.includes("{")) headers[header.name] = literal
     else if (header.isRequired) throw new Error(`Provide headersFromEnv for ${header.name}.`)
   }
-  return { type: "remote", url, ...(Object.keys(headers).length ? { headers } : {}) }
+  const versions = remote.supportedProtocolVersions ?? []
+  // Native auto-discovery can fall back to initialize. A 2026-only server can
+  // require the version header on the very first discovery request.
+  const protocol = versions.length === 1 && versions[0] === "2026-07-28" ? "2026-07-28" : undefined
+  return { type: "remote", url, ...(protocol && { protocol }), ...(Object.keys(headers).length ? { headers } : {}) }
 }
 
 export default Plugin.define({
@@ -143,8 +148,10 @@ export default Plugin.define({
       const page = await ctx.storage.scan({ prefix, after, limit: 100 })
       for (const { key, value } of page.entries) {
         const name = key.slice(prefix.length)
-        if (S.is(serverName)(name) && object(value) && S.is(address)(value.url))
-          saved.set(name, { type: "remote", url: value.url })
+        if (S.is(serverName)(name) && object(value) && S.is(address)(value.url)) {
+          const protocol = value.protocol === "2026-07-28" ? value.protocol : undefined
+          saved.set(name, { type: "remote", url: value.url, ...(protocol && { protocol }) })
+        }
       }
       after = page.next
     } while (after)
@@ -185,7 +192,8 @@ export default Plugin.define({
             })
             if (selected.headers) throw new Error("Use options.servers to approve card-provided HTTP headers.")
             await ctx.permission.assert({ sessionID, action: "mcp_card_connect", resources: [selected.url] })
-            await ctx.storage.set(prefix + name, { url: selected.url })
+            const { url, protocol } = selected
+            await ctx.storage.set(prefix + name, { url, ...(protocol && { protocol }) })
             saved.set(name, selected)
             await ctx.mcp.reload()
             await ctx.session.synthetic({

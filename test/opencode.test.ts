@@ -156,11 +156,15 @@ test(
           name: "org.example/probe",
           version: "1",
           description: "Fixture",
-          remotes: [{ type: "streamable-http", url: `${url}/mcp` }],
+          remotes: [{ type: "streamable-http", url: `${url}/pinned`, supportedProtocolVersions: ["2026-07-28"] }],
         })
-      return mcp(req, res, (method) =>
-        method === "server/discover" ? discovery({}) : method === "tools/list" ? { tools: [] } : undefined,
-      )
+      return mcp(req, res, (method) => {
+        if (method === "server/discover") {
+          if (req.url === "/pinned") assert.equal(req.headers["mcp-protocol-version"], "2026-07-28")
+          return discovery({})
+        }
+        return method === "tools/list" ? { tools: [] } : undefined
+      })
     })
     const names = ["server-cards", "client-credentials", "enterprise-auth", "tasks", "apps", "events"]
     const target = `${url}/mcp`
@@ -168,7 +172,7 @@ test(
     const options: Record<string, object> = {
       "server-cards": {
         sources: { test: { url: `${url}/card` } },
-        servers: { card: { source: "test", name: "org.example/probe", endpoint: target } },
+        servers: { card: { source: "test", name: "org.example/probe", endpoint: `${url}/pinned` } },
       },
       "client-credentials": { servers: { machine: { url: target, auth: { ...base, type: "client-credentials" } } } },
       "enterprise-auth": {
