@@ -132,7 +132,7 @@ For remote servers you can also use either `auth` object above. `headersFromEnv`
 
 **Tasks:** `mcp_task_tools` lists available tools and argument schemas. `mcp_task_start` either returns the ordinary result or saves a task handle. The plugin polls at the server's suggested interval and sends completion or input requests to the originating OpenCode session. `mcp_task_status` and `mcp_task_cancel` take the handle. OpenCode must have the location loaded to poll; stored tasks resume when it loads again. An upstream TTL can expire during downtime.
 
-Open the originating session in Desktop to answer supported requests in OpenCode's native form. Select or enter values, then click **Submit**. **Dismiss** cancels the input request. The assistant can explain the question; only the person using the form supplies the answer.
+Open the originating session in Desktop to answer. A single Yes/No field or a closed list of two to five options uses OpenCode's numbered Question panel. Select a row and click **Submit**. **No** answers the question; **Dismiss** cancels the input request. Longer lists, multiple fields, and free-text fields use the native form. The assistant can explain the question; the person using the panel supplies the answer.
 
 For clients without the Desktop form, or for a request the form cannot display, use:
 

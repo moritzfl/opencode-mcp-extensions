@@ -29,10 +29,11 @@ Ask the assistant to open a view and include the returned `mcp-app` fenced block
 
 ## Tasks: answer a clarification and receive the result
 
-The reference server paused its simulated research to ask which meaning of “Python” to use. OpenCode displayed the server's choices in its native form. Selecting **Python programming language** and clicking **Submit** resumed the work; the report appeared in the same session.
+The reference server paused its simulated research to ask which meaning of “Python” to use. OpenCode displayed all three choices directly in the Question panel. Selecting **Python programming language** and clicking **Submit** resumed the work; the report appeared in the same session.
 
-- [Native form with Python programming language selected](screenshots/04-task-input.png)
+- [Question panel with Python programming language selected](screenshots/04-task-input.png)
 - [Completion update and the returned report](screenshots/05-task-completed.png)
+- [Yes/No question from a local fixture](screenshots/08-task-yes-no.png): **No** sends `false`; **Dismiss** cancels the input request.
 
 ## Events: native automations
 
