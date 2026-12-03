@@ -1,0 +1,51 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
+  "enabledManagers": ["bun", "github-actions"],
+  "automerge": false,
+  "major": {
+    "dependencyDashboardApproval": true
+  },
+  "lockFileMaintenance": {
+    "enabled": true
+  },
+  "packageRules": [
+    {
+      "matchManagers": ["bun"],
+      "matchDepTypes": ["devDependencies"],
+      "rangeStrategy": "bump"
+    },
+    {
+      "description": "Keep the published Node.js support floor explicit.",
+      "matchManagers": ["bun"],
+      "matchDepTypes": ["engines"],
+      "matchPackageNames": ["node"],
+      "enabled": false
+    },
+    {
+      "matchManagers": ["bun"],
+      "matchPackageNames": ["bun", "@types/bun"],
+      "groupName": "Bun runtime and types"
+    },
+    {
+      "matchManagers": ["bun"],
+      "matchPackageNames": [
+        "@modelcontextprotocol/client",
+        "@modelcontextprotocol/server",
+        "@modelcontextprotocol/ext-apps",
+        "@modelcontextprotocol/ext-tasks"
+      ],
+      "groupName": "MCP SDK and extensions"
+    },
+    {
+      "matchManagers": ["bun"],
+      "matchPackageNames": ["@opencode/plugin", "effect"],
+      "groupName": "OpenCode SDK and Effect"
+    },
+    {
+      "matchManagers": ["bun"],
+      "matchPackageNames": ["solid-js", "vite", "vite-plugin-solid"],
+      "groupName": "Desktop build tooling"
+    }
+  ]
+}
