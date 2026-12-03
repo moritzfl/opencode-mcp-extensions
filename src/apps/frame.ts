@@ -19,7 +19,7 @@ export function mountFrame(frame: HTMLIFrameElement, view: AppView, api: ViewApi
   frame.title = view.title
   const bridge = new AppBridge(
     null,
-    { name: "OpenCode", version: "0.1.0" },
+    { name: "OpenCode", version: "0.2.0" },
     { serverTools: {} },
     {
       hostContext: { platform: "desktop", displayMode: "inline", availableDisplayModes: ["inline"] },

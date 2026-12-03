@@ -7,9 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-03
+
 ### Changed
 
-- Install and update all six extensions through one `opencode-mcp-extensions` package entry in OpenCode. Configure or disable each extension in its own options block.
+- Install and update all six extensions through one `opencode-mcp-extensions` package entry in OpenCode. Configure or disable each extension in its own options block. This replaces the standalone plugin directories.
 
 ## [0.1.0] - 2026-12-03
 
@@ -21,5 +23,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Render interactive MCP Apps inside Desktop conversations.
 - Use poll-only and webhook-only MCP Events in OpenCode's native event automations.
 
-[Unreleased]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/moritzfl/opencode-mcp-extensions/commits/v0.1.0
