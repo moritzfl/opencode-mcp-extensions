@@ -1,0 +1,272 @@
+import { randomUUID } from "node:crypto"
+import { setTimeout as sleep } from "node:timers/promises"
+import { Plugin } from "@opencode/plugin"
+import { fromJsonSchema } from "@modelcontextprotocol/client"
+import {
+  TASKS_EXTENSION_ID_V2,
+  CallToolResultV2Schema,
+  CreateTaskResultV2Schema,
+  GetTaskResultV2Schema,
+  InputResponsesV2Schema,
+  UpdateTaskResultV2Schema,
+  CancelTaskResultV2Schema,
+  ElicitResultV2Schema,
+  type DetailedTaskV2,
+} from "@modelcontextprotocol/ext-tasks/core/v2"
+import { Schema as S } from "effect"
+import { servers, strict } from "./shared/config.ts"
+import { catalog, fingerprint, permit, upstreams, visibleResult, visibleTool } from "./shared/client.ts"
+import { object, asJson, message, type Args, type PermissionCall, type ToolCall } from "./shared/types.ts"
+import { input } from "./shared/schema.ts"
+import { argumentHeaders } from "./shared/headers.ts"
+import { taskWire } from "./tasks/wire.ts"
+
+const initial = {
+  parse(value: unknown) {
+    return object(value) && value.resultType === "task"
+      ? CreateTaskResultV2Schema.parse(value)
+      : CallToolResultV2Schema.parse(value)
+  },
+}
+const recordSchema = S.Struct({
+  handle: S.String,
+  taskId: S.String,
+  server: S.String,
+  tool: S.String,
+  binding: S.String,
+  sessionID: S.String,
+  pollIntervalMs: S.Number,
+})
+type TaskRecord = typeof recordSchema.Type
+const handleInput = input<{ handle: string }>({ handle: { type: "string", format: "uuid" } })
+const requestMeta = (sessionID: string) => ({ "ai.opencode/sessionID": sessionID })
+const waitTime = (ms?: number) => Math.max(500, Math.min(2_147_483_647, ms ?? 3000))
+
+export default Plugin.define({
+  id: "mcp-tasks",
+  async setup(ctx) {
+    const config = S.decodeUnknownSync(S.Struct({ servers: S.optionalKey(servers) }), strict)(ctx.options).servers ?? {}
+    const pool = upstreams(ctx, config, TASKS_EXTENSION_ID_V2, {}, { elicitation: { form: {}, url: {} } })
+    const prefix = `tasks:${fingerprint([ctx.location.directory, ctx.location.workspaceID])}:`
+    const running = new Map<string, Promise<void>>()
+    const channels = new WeakMap<Awaited<ReturnType<typeof pool.get>>, ReturnType<typeof taskWire>>()
+    async function wire(server: string) {
+      const client = await pool.get(server)
+      if (client.getProtocolEra() !== "modern") throw new Error("MCP Tasks requires the 2026-07-28 protocol revision.")
+      if (!channels.has(client)) channels.set(client, taskWire(client, pool.info, pool.capabilities(server)))
+      return channels.get(client)!
+    }
+    const storeKey = (handle: string) => `${prefix}task:${handle}`
+    const binding = (server: string) => fingerprint(pool.config(server))
+    async function check(handle: string, call: PermissionCall) {
+      const record = await ctx.storage.get(storeKey(handle))
+      if (
+        !S.is(recordSchema)(record) ||
+        record.sessionID !== call.sessionID ||
+        binding(record.server) !== record.binding
+      )
+        throw new Error("Unknown task in this session and server configuration.")
+      await permit(ctx, call, record.server, record.tool, { task: handle })
+      return record
+    }
+    async function rpc<T>(
+      record: TaskRecord,
+      method: string,
+      schema: { parse(value: unknown): T },
+      params: Record<string, unknown>,
+      signal: AbortSignal,
+    ) {
+      if (binding(record.server) !== record.binding) throw new Error("Server configuration changed.")
+      const dispatch = await wire(record.server)
+      return dispatch(method, { taskId: record.taskId, _meta: requestMeta(record.sessionID), ...params }, schema, {
+        signal,
+      })
+    }
+    async function snapshot(record: TaskRecord, signal: AbortSignal) {
+      const state = await rpc(record, "tasks/get", GetTaskResultV2Schema, {}, signal)
+      if (state.taskId !== record.taskId) throw new Error("MCP server returned a different task ID.")
+      return state
+    }
+    function report(state: DetailedTaskV2) {
+      if (state.status === "completed") return visibleResult(state.result)
+      if (state.status === "failed") return state.error.message
+      if (state.status === "input_required") return JSON.stringify(state.inputRequests)
+      return state.statusMessage ?? state.status
+    }
+    async function follow(record: TaskRecord) {
+      let delay = waitTime(record.pollIntervalMs)
+      while (!pool.signal.aborted) {
+        await sleep(delay, undefined, { signal: pool.signal, ref: false })
+        if (record.binding !== binding(record.server)) return
+        try {
+          const state = await snapshot(record, pool.signal)
+          delay = waitTime(state.pollIntervalMs ?? record.pollIntervalMs)
+          if (state.status === "working") continue
+          const input = state.status === "input_required"
+          const change = fingerprint([record.handle, state.status, input ? state.inputRequests : "terminal"])
+          await ctx.session.synthetic({
+            sessionID: record.sessionID,
+            id: `msg_${change}`,
+            delivery: "queue",
+            resume: true,
+            description: `MCP task ${state.status}`,
+            text: `MCP task ${record.handle} on ${record.server} (${record.tool}): ${state.status}\n${report(state)}`,
+          })
+          if (!input) {
+            await ctx.storage.remove(storeKey(record.handle))
+            return
+          }
+        } catch (error) {
+          if (pool.signal.aborted) return
+          // The upstream task no longer exists, typically because its TTL elapsed.
+          if (object(error) && error.code === -32602) {
+            await ctx.session.synthetic({
+              sessionID: record.sessionID,
+              id: `msg_${fingerprint([record.handle, "expired"])}`,
+              text: `MCP task ${record.handle} is no longer available.`,
+            })
+            await ctx.storage.remove(storeKey(record.handle))
+            return
+          }
+          delay = Math.max(delay, Math.min(60000, delay * 2))
+        }
+      }
+    }
+    function watch(record: TaskRecord) {
+      if (!running.has(record.handle)) {
+        running.set(
+          record.handle,
+          follow(record)
+            .catch((error) => {
+              if (!pool.signal.aborted) console.error(`MCP task ${record.handle}: ${message(error)}`)
+            })
+            .finally(() => running.delete(record.handle)),
+        )
+      }
+    }
+    const names = Object.keys(config)
+    await ctx.tool.transform((editor) => {
+      const add = <T>(
+        name: string,
+        description: string,
+        schema: ReturnType<typeof input<T>>,
+        execute: (value: T, call: ToolCall) => Promise<{ content: string }>,
+      ) => editor.add({ name: `mcp_task_${name}`, description, input: schema, execute })
+      add(
+        "tools",
+        `List task-capable server tools and input schemas. Servers: ${names.join(", ")}.`,
+        input<{ server: string }>({ server: { type: "string" } }),
+        async ({ server }, call) => {
+          await permit(ctx, call, server, "list_tools", {})
+          const tools = await catalog(await pool.get(server), call.signal)
+          return {
+            content: JSON.stringify(
+              tools
+                .filter((t) => visibleTool(t, "model"))
+                .map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
+            ),
+          }
+        },
+      )
+      add(
+        "start",
+        "Call an MCP tool. Returns its result or a durable task handle. The originating session receives completion.",
+        input<{ server: string; tool: string; arguments: Args }>({
+          server: { type: "string" },
+          tool: { type: "string" },
+          arguments: { type: "object" },
+        }),
+        async ({ server, tool, arguments: input }, call) => {
+          await permit(ctx, call, server, tool, input)
+          const client = await pool.get(server)
+          const offered = (await catalog(client, call.signal)).find((t) => t.name === tool)
+          if (!offered || !visibleTool(offered, "model")) throw new Error("Tool not available to the model.")
+          const dispatch = await wire(server)
+          const result = await dispatch(
+            "tools/call",
+            {
+              name: tool,
+              arguments: input,
+              _meta: requestMeta(call.sessionID),
+            },
+            initial,
+            { signal: call.signal, headers: argumentHeaders(offered.inputSchema, input) },
+          )
+          if (result.resultType === "input_required")
+            throw new Error("This tool requires input before a task was created.")
+          if (result.resultType !== "task") return { content: visibleResult(result) }
+          const record = {
+            handle: randomUUID(),
+            taskId: result.taskId,
+            server,
+            tool,
+            binding: binding(server),
+            sessionID: call.sessionID,
+            pollIntervalMs: result.pollIntervalMs ?? 3000,
+          }
+          await ctx.storage.set(storeKey(record.handle), asJson(record))
+          watch(record)
+          return { content: JSON.stringify({ handle: record.handle, status: result.status }) }
+        },
+      )
+      add(
+        "status",
+        "Read the current status or pending input of a task in this session.",
+        handleInput,
+        async ({ handle }, call) => {
+          const state = await snapshot(await check(handle, call), call.signal)
+          return { content: `${state.status}\n${report(state)}` }
+        },
+      )
+      add("cancel", "Request cooperative cancellation of a task.", handleInput, async ({ handle }, call) => {
+        await rpc(await check(handle, call), "tasks/cancel", CancelTaskResultV2Schema, {}, call.signal)
+        return { content: "Cancellation requested." }
+      })
+    })
+    // Elicitation is a human interaction. Only the user's explicit slash command
+    // can answer it; an agent tool must not approve its own pending request.
+    await ctx.command.transform((editor) =>
+      editor.add({
+        name: "mcp-task-answer",
+        description: "Answer a task: <handle> <input key> <JSON elicitation response>",
+        execute: async ({ sessionID, prompt }) => {
+          const match = /^(\S+)\s+(\S+)\s+([\s\S]+)$/.exec(prompt.text.trim())
+          if (!match) throw new Error('Usage: /mcp-task-answer <handle> <key> {"action":"accept","content":{...}}')
+          const [, handle, key, json] = match
+          const record = await check(handle, { sessionID })
+          const state = await snapshot(record, pool.signal)
+          if (
+            state.status !== "input_required" ||
+            !Object.hasOwn(state.inputRequests, key) ||
+            state.inputRequests[key].method !== "elicitation/create"
+          )
+            throw new Error("No pending elicitation with that key.")
+          const reply = ElicitResultV2Schema.parse(JSON.parse(json))
+          const schema = state.inputRequests[key].params.requestedSchema
+          if (
+            reply.action === "accept" &&
+            object(schema) &&
+            (await fromJsonSchema(schema)["~standard"].validate(reply.content ?? {})).issues
+          )
+            throw new Error("The response does not match the requested form.")
+          const inputResponses = InputResponsesV2Schema.parse({ [key]: reply })
+          await rpc(record, "tasks/update", UpdateTaskResultV2Schema, { inputResponses }, pool.signal)
+          await ctx.session.synthetic({ sessionID, text: `Sent response to MCP task ${handle}.`, resume: false })
+        },
+      }),
+    )
+    let after: string | undefined
+    do {
+      const page = await ctx.storage.scan({ prefix, after, limit: 100 })
+      for (const { value } of page.entries) {
+        if (S.is(recordSchema)(value) && Object.hasOwn(config, value.server) && binding(value.server) === value.binding)
+          watch(value)
+      }
+      after = page.next
+    } while (after)
+    return async () => {
+      await pool.close()
+      await Promise.allSettled([...running.values()])
+    }
+  },
+})
