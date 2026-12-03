@@ -8,7 +8,7 @@ Six independently loadable plugins targeting the newest 2.x release of OpenCode.
 | `mcp-client-credentials`      | Remote MCP servers authenticated with the OAuth machine grant, using a client secret or private-key JWT. |
 | `mcp-enterprise-auth`         | Use an existing enterprise OIDC sign-in: ID token → ID-JAG → MCP access token.                           |
 | `mcp-tasks`                   | Start, follow, answer and cancel remote `2026-07-28` MCP Tasks; recover handles after a restart.         |
-| `mcp-apps`                    | Run MCP App tools. Desktop renders self-contained HTML inline; other clients get the tool's text.        |
+| `mcp-apps`                    | Run MCP App tools and render their views inline in Desktop replies.                                      |
 | `mcp-events`                  | Let native OpenCode event automations consume poll-only and webhook-only event types.                    |
 
 **Skills over MCP is native since [OpenCode 2.4.2, November 26, 2026](https://github.com/anomalyco/opencode/releases/tag/v2.4.2).** Set `"experimental": { "mcp_skills": true }`. The [implementation](https://github.com/anomalyco/opencode/pull/66201) merged November 25. For a server that already delivers **push** Events, configure the server directly; no relay is needed.
@@ -140,7 +140,7 @@ Use `{"action":"decline"}` or `{"action":"cancel"}` instead to decline. The clie
 
 The answer command handles input after the server issues a task handle. A synchronous request for input before task creation is reported to the caller.
 
-**Apps:** `mcp_apps_list` shows model-visible App tools and `mcp_apps_open` calls one. The response contains the server's text and a Desktop view reference. The view receives the original input and private result metadata. Calls from the view are restricted to app-visible tools on the originating server and checked against the session's normal tool permissions. Views run in an opaque-origin iframe behind a separate sandbox proxy. Bundled scripts, styles and data assets work by default. For external assets or APIs, set `options.allowedOrigins` to exact HTTPS origins, e.g. `["https://assets.example.com"]`; only origins also requested by the resource's CSP are granted. Device permissions and host navigation are disabled. The Desktop renderer uses OpenCode's experimental GUI API; the TUI and standalone web client retain the text result.
+**Apps:** `mcp_apps_list` shows model-visible App tools and `mcp_apps_open` calls one. To see the interactive view, have the assistant include the returned `mcp-app` fenced block verbatim in its reply. OpenCode Desktop renders that block in the conversation; the generic tool row does not display the interactive view. TUI and standalone web users can ask for the text summary. The view receives the original input and private result metadata. Calls from the view are restricted to app-visible tools on the originating server and checked against the session's normal tool permissions. Views run in an opaque-origin iframe behind a separate sandbox proxy. Bundled scripts, styles and data assets work by default. For external assets or APIs, set `options.allowedOrigins` to exact HTTPS origins, e.g. `["https://assets.example.com"]`; only origins also requested by the resource's CSP are granted. Device permissions and host navigation are disabled.
 
 ### Events: poll and webhook delivery
 

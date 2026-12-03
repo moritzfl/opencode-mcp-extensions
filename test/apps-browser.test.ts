@@ -52,6 +52,7 @@ test(
     await app.getByText("detail OK", { exact: true }).waitFor({ timeout: 10000 })
     assert.equal(await app.locator("body").getAttribute("data-year"), "2026")
     assert.equal(await app.locator("body").getAttribute("data-result"), "Chart ready")
+    assert.equal(await page.locator("iframe").getAttribute("sandbox"), "allow-scripts")
     assert.equal(await sandbox.locator("iframe").getAttribute("sandbox"), "allow-scripts")
     assert.equal(await app.locator("body").evaluate(() => window.origin), "null")
     assert.deepEqual(errors, [])

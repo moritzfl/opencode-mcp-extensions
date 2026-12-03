@@ -60,3 +60,42 @@ test("Apps: server metadata, HTML, private result, visibility and session-bound 
   ])
   assert.equal(ctx.permissions.at(-1)?.action, "charts_detail")
 })
+
+test("Apps: legacy tools can declare a view without a server capability; modern negotiation still requires it", async (t) => {
+  const uri = "ui://demo/chart"
+  const url = await http(t, (req, res) =>
+    mcp(req, res, (method, params) => {
+      if (method === "server/discover" && req.url === "/modern") return discovery({})
+      if (method === "initialize") {
+        const { capabilities } = params as unknown as { capabilities: { extensions: Record<string, unknown> } }
+        assert.deepEqual(capabilities.extensions[prefix + "ui"], { mimeTypes: ["text/html;profile=mcp-app"] })
+        return {
+          protocolVersion: "2025-11-25",
+          capabilities: { tools: {}, resources: {} },
+          serverInfo: { name: "Example", version: "1" },
+        }
+      }
+      if (method === "tools/list")
+        return {
+          tools: [
+            { name: "chart", inputSchema: { type: "object" }, _meta: { ui: { resourceUri: uri } } },
+            { name: "plain", inputSchema: { type: "object" } },
+          ],
+        }
+      if (method === "resources/read")
+        return { contents: [{ uri, mimeType: "text/html;profile=mcp-app", text: "<h1>Legacy chart</h1>" }] }
+      if (method === "tools/call") return { content: [{ type: "text", text: "Chart ready" }] }
+    }),
+  )
+  const ctx = context({ servers: { legacy: { url: `${url}/legacy` }, modern: { url: `${url}/modern` } } })
+  t.after(await ctx.load(apps))
+  assert.deepEqual(JSON.parse(await ctx.run("mcp_apps_list", { server: "legacy" })), [
+    { name: "chart", inputSchema: { type: "object" } },
+  ])
+  assert.match(await ctx.run("mcp_apps_open", { server: "legacy", tool: "chart", arguments: {} }), /Chart ready/)
+  await assert.rejects(
+    ctx.run("mcp_apps_open", { server: "legacy", tool: "plain", arguments: {} }),
+    /does not advertise a view/,
+  )
+  await assert.rejects(ctx.run("mcp_apps_list", { server: "modern" }), /does not offer a supported revision/)
+})

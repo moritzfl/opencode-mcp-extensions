@@ -46,7 +46,15 @@ export default Plugin.define({
     )(ctx.options)
     const config = options.servers ?? {}
     const origins = options.allowedOrigins ?? []
-    const pool = upstreams(ctx, config, extension, { mimeTypes: [RESOURCE_MIME_TYPE] })
+    // Initialization-era Apps servers advertise their views in the tool catalog.
+    // Require the extension declaration on modern connections.
+    const pool = upstreams(
+      ctx,
+      config,
+      extension,
+      { mimeTypes: [RESOURCE_MIME_TYPE] },
+      { allowMissingLegacyDeclaration: true },
+    )
     const prefix = `app:${fingerprint([ctx.location.directory, ctx.location.workspaceID])}:`
     async function viewRecord({ handle, sessionID }: ViewKey) {
       const record = await ctx.storage.get(prefix + handle)
@@ -100,7 +108,7 @@ export default Plugin.define({
       editor.add({
         name: "mcp_apps_open",
         description:
-          "Run a listed MCP App tool and open its interactive view in Desktop. Other clients receive its text result.",
+          "Run a listed MCP App tool. Include the returned mcp-app fenced block verbatim in your reply to render the interactive view in OpenCode Desktop. Other clients can use the text result.",
         options: { codemode: false },
         input: input<{ server: string; tool: string; arguments: Args }>({
           server: { type: "string" },
@@ -139,7 +147,7 @@ export default Plugin.define({
               binding: fingerprint(pool.config(server)),
             }),
           )
-          return { content: `${text}\n\n\`\`\`mcp-app\n${handle}\n\`\`\`` }
+          return { content: `\`\`\`mcp-app\n${handle}\n\`\`\`\n\n${text}` }
         },
       })
     })

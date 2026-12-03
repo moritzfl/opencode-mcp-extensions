@@ -10,7 +10,7 @@ export interface ViewApi {
 declare const __MCP_SANDBOX_URL__: string
 
 export function mountFrame(frame: HTMLIFrameElement, view: AppView, api: ViewApi, onError: (error: Error) => void) {
-  frame.setAttribute("sandbox", "allow-scripts allow-same-origin")
+  frame.setAttribute("sandbox", "allow-scripts")
   frame.setAttribute("referrerpolicy", "no-referrer")
   frame.setAttribute(
     "allow",

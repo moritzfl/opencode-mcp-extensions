@@ -46,7 +46,13 @@ export default Plugin.define({
   id: "mcp-tasks",
   async setup(ctx) {
     const config = S.decodeUnknownSync(S.Struct({ servers: S.optionalKey(servers) }), strict)(ctx.options).servers ?? {}
-    const pool = upstreams(ctx, config, TASKS_EXTENSION_ID_V2, {}, { elicitation: { form: {}, url: {} } })
+    const pool = upstreams(
+      ctx,
+      config,
+      TASKS_EXTENSION_ID_V2,
+      {},
+      { capabilities: { elicitation: { form: {}, url: {} } } },
+    )
     const prefix = `tasks:${fingerprint([ctx.location.directory, ctx.location.workspaceID])}:`
     const running = new Map<string, Promise<void>>()
     const channels = new WeakMap<Awaited<ReturnType<typeof pool.get>>, ReturnType<typeof taskWire>>()

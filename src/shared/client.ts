@@ -16,7 +16,7 @@ export function upstreams(
   definitions: Servers,
   extension: string,
   settings: NonNullable<ClientCapabilities["extensions"]>[string],
-  capabilities: ClientCapabilities = {},
+  options: { capabilities?: ClientCapabilities; allowMissingLegacyDeclaration?: boolean } = {},
 ) {
   const pending = new Map<string, Promise<Client>>()
   const clients = new Set<Client>()
@@ -24,7 +24,7 @@ export function upstreams(
   const info = { name: ctx.app.name, version: ctx.app.version }
   function advertised(entry: Servers[string]): ClientCapabilities {
     return {
-      ...capabilities,
+      ...options.capabilities,
       extensions: {
         [extension]: settings,
         ...("auth" in entry && entry.auth ? { [authExtensions[entry.auth.type]]: {} } : {}),
@@ -57,7 +57,8 @@ export function upstreams(
     const connection = (async () => {
       await client.connect(transport, { signal: lifetime.signal, timeout: 15000 })
       const declared = client.getServerCapabilities()?.extensions?.[extension]
-      if (!declared || declared.revision !== undefined)
+      const legacy = options.allowMissingLegacyDeclaration && client.getProtocolEra() === "legacy"
+      if (declared ? declared.revision !== undefined : !legacy)
         throw new Error(`${name} does not offer a supported revision of ${extension}.`)
       return client
     })()
