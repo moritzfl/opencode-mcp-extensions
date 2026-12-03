@@ -1,0 +1,161 @@
+{
+  "format": 1,
+  "sources": {
+    "MCP": {
+      "repo": "modelcontextprotocol/modelcontextprotocol",
+      "ref": "main",
+      "commit": "a9a45238191648195b4ebff61afe88d9dfdc0a8b",
+      "facts": {
+        "extension: Enterprise-Managed Authorization": "Stable | modelcontextprotocol/ext-auth | /extensions/auth/enterprise-managed-authorization",
+        "extension: Events": "Beta, destination not yet stated | modelcontextprotocol/ext-events | /extensions/events/overview",
+        "extension: MCP Apps": "Stable | modelcontextprotocol/ext-apps | /extensions/apps/overview",
+        "extension: MCP Tasks": "Beta, to Core | modelcontextprotocol/ext-tasks | /extensions/tasks/overview",
+        "extension: OAuth Client Credentials": "Stable | modelcontextprotocol/ext-auth | /extensions/auth/oauth-client-credentials",
+        "extension: Server Cards": "Beta, destination not yet stated | modelcontextprotocol/ext-server-card | /seps/2127-mcp-server-cards",
+        "extension: Skills over MCP": "Beta, destination not yet stated | modelcontextprotocol/ext-skills | /extensions/skills/overview",
+        "latest published protocol": "2026-07-28",
+        "method: completion/complete": "published",
+        "method: elicitation/create": "published",
+        "method: notifications/cancelled": "published",
+        "method: notifications/message": "published",
+        "method: notifications/progress": "published",
+        "method: notifications/prompts/list_changed": "published",
+        "method: notifications/resources/list_changed": "published",
+        "method: notifications/resources/updated": "published",
+        "method: notifications/subscriptions/acknowledged": "published",
+        "method: notifications/tools/list_changed": "published",
+        "method: prompts/get": "published",
+        "method: prompts/list": "published",
+        "method: resources/list": "published",
+        "method: resources/read": "published",
+        "method: resources/templates/list": "published",
+        "method: roots/list": "published",
+        "method: sampling/createMessage": "published",
+        "method: server/discover": "published",
+        "method: subscriptions/listen": "published",
+        "method: tools/call": "published",
+        "method: tools/list": "published"
+      },
+      "files": {
+        "docs/specification/2024-11-05": "74fadb3326d3f036e9ceac0f776ec299364714ca",
+        "docs/specification/2025-03-26": "37e744de88b465328c63828f10aec4501ac3e983",
+        "docs/specification/2025-06-18": "e9d0adbbe2b00aaa937fbcb0d166df189f163b0e",
+        "docs/specification/2025-11-25": "b82b6185f48b2a6d12d63ac599ae76cc22bb4ada",
+        "docs/specification/2026-07-28": "0fb2db4131546a84d69cdbbd22444a1425ee0d8b",
+        "schema/2024-11-05": "15f773f46c8e6fe210f9ea56dc21781b95f67216",
+        "schema/2025-03-26": "a82ccceed3e3c22275a6af945fb622b834daecec",
+        "schema/2025-06-18": "ae405e1d20a1f6887f1c165e834034b47d8ac6d5",
+        "schema/2025-11-25": "4c2eafd77c3fec2ed45654201499c5f7aa081ae7",
+        "schema/2026-07-28": "e8d9e8ec5cb6f5f5d08b0d9ffaa6fa6b02555e32"
+      }
+    },
+    "ext-apps": {
+      "repo": "modelcontextprotocol/ext-apps",
+      "ref": "main",
+      "commit": "87bcdc8cb626d214917f7485595169d1540db61d",
+      "facts": {
+        "method: initialize": "published",
+        "method: tools/call": "published",
+        "method: ui/initialize": "published",
+        "method: ui/message": "published",
+        "method: ui/notifications/host-context-changed": "published",
+        "method: ui/notifications/sandbox-proxy-ready": "published",
+        "method: ui/notifications/sandbox-resource-ready": "published",
+        "method: ui/notifications/size-changed": "published",
+        "method: ui/notifications/tool-cancelled": "published",
+        "method: ui/notifications/tool-input": "published",
+        "method: ui/notifications/tool-input-partial": "published",
+        "method: ui/notifications/tool-result": "published",
+        "method: ui/open-link": "published",
+        "method: ui/request-display-mode": "published",
+        "method: ui/resource-teardown": "published",
+        "method: ui/update-model-context": "published"
+      },
+      "files": {
+        "specification/2026-01-26/apps.mdx": "43fef209d449c5456808ec82da8fb012c3b9b678"
+      }
+    },
+    "ext-auth": {
+      "repo": "modelcontextprotocol/ext-auth",
+      "ref": "main",
+      "commit": "2050149c748894fa3abf2131c9a937fcd387af96",
+      "facts": {},
+      "files": {
+        "specification/stable/enterprise-managed-authorization/2026-07-28/enterprise-managed-authorization.mdx": "5f5f4e5c25d0ff16d1df29dd58c867aa8fce512f",
+        "specification/stable/oauth-client-credentials/2026-07-28/oauth-client-credentials.mdx": "656c5c8c0e1da740f52bc38cad3a64baa55b541a"
+      }
+    },
+    "ext-events": {
+      "repo": "modelcontextprotocol/ext-events",
+      "ref": "main",
+      "commit": "c77b84395eff0ae32f53b0516c2214fe276ed050",
+      "facts": {
+        "method: events/list": "published",
+        "method: events/poll": "published",
+        "method: events/stream": "published",
+        "method: events/subscribe": "published",
+        "method: events/unsubscribe": "published",
+        "method: notifications/events/active": "published",
+        "method: notifications/events/error": "published",
+        "method: notifications/events/event": "published",
+        "method: notifications/events/heartbeat": "published",
+        "method: notifications/events/terminated": "published"
+      },
+      "files": {
+        "specification/beta/events/events.mdx": "276700c937537f57d16acb54dbd1c812770711f6"
+      }
+    },
+    "ext-server-card": {
+      "repo": "modelcontextprotocol/ext-server-card",
+      "ref": "main",
+      "commit": "28db12c9b4a379489d46e49bf1bd4a991f05c9b7",
+      "facts": {},
+      "files": {
+        "docs/discovery.md": "b169a78da6729978d0ff6397ae7843f8929bc420",
+        "schema.json": "7da60a1e772378092c939d846bcba96a5c6492e1",
+        "schema.ts": "72f68c1b46b35ef4c1ff049e4c08668c3cc8f6db"
+      }
+    },
+    "ext-skills": {
+      "repo": "modelcontextprotocol/ext-skills",
+      "ref": "main",
+      "commit": "c040fe23ec084fbb540390f994a50c8c75e72f7b",
+      "facts": {
+        "method: resources/directory/read": "published",
+        "method: resources/read": "published",
+        "method: skills/get": "published",
+        "method: skills/list": "published"
+      },
+      "files": {
+        "schema/beta/schema.json": "a364b15ac84b224ac2f0b97be23ff46b82962b21",
+        "schema/beta/schema.ts": "6307405dbe2e05847b8872dec3d1e2fa21adef6a",
+        "schema/beta/spec.LICENSE": "4a93985763241755401a10678395303de4e720ba",
+        "schema/beta/spec.types.ts": "3cf5e725e9bb183eacdfd9d5b40724e26e9e850a",
+        "specification/beta/skills.md": "03bdbb456617eaf3d1dc9472832b94da171243e6",
+        "specification/beta/skills.mdx": "9c71c420d846efd963c084039f1ff1c5ce66bf11"
+      }
+    },
+    "ext-tasks": {
+      "repo": "modelcontextprotocol/ext-tasks",
+      "ref": "main",
+      "commit": "cc9aaac1047a9440b07486e38f37060bbebeef4c",
+      "facts": {
+        "method: elicitation/create": "published",
+        "method: notifications/subscriptions/acknowledged": "published",
+        "method: notifications/tasks": "published",
+        "method: subscriptions/listen": "published",
+        "method: tasks/cancel": "published",
+        "method: tasks/get": "published",
+        "method: tasks/update": "published",
+        "method: tools/call": "published"
+      },
+      "files": {
+        "schema/2026-07-28/schema.json": "1d0ec255bbcc5744264be53bba0e09e7eb8a5615",
+        "schema/2026-07-28/schema.ts": "b6f6bffc1c19698d75a2ce3b69525ae0c3bfb8b8",
+        "schema/2026-07-28/spec.schema.json": "1da79666df5b06de72c80065e27cafee09038ef7",
+        "schema/2026-07-28/spec.types.ts": "2d6623aaeabf4f2825af0c5dea56b285c68491ba",
+        "specification/2026-07-28/tasks.md": "f312d47dda3cf5939307cf182d53c8670448f10a"
+      }
+    }
+  }
+}

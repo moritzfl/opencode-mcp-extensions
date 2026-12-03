@@ -1,0 +1,102 @@
+import { execFile } from "node:child_process"
+import { mkdir, stat } from "node:fs/promises"
+import { homedir } from "node:os"
+import { join } from "node:path"
+import { promisify } from "node:util"
+
+const exec = promisify(execFile)
+const cache =
+  process.env.DRIFT_CACHE_DIR ??
+  join(process.env.XDG_CACHE_HOME ?? join(homedir(), ".cache"), "opencode-mcp-extensions", "drift")
+const oid = /^[a-f0-9]{40,64}$/
+
+async function git(args: string[], noMatchesOK = false) {
+  try {
+    return (
+      await exec("git", args, {
+        encoding: "utf8",
+        maxBuffer: 64 * 1024 * 1024,
+        timeout: 180000,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" },
+      })
+    ).stdout
+  } catch (error) {
+    if (noMatchesOK && error instanceof Error && "code" in error && error.code === 1) return ""
+    throw error
+  }
+}
+function newestV2(refs: string) {
+  const tags = refs.split("\n").flatMap((line) => {
+    const match = /^\S+\s+refs\/tags\/(v2\.(\d+)\.(\d+))$/.exec(line)
+    return match ? [{ tag: match[1], minor: Number(match[2]), patch: Number(match[3]) }] : []
+  })
+  tags.sort((a, b) => b.minor - a.minor || b.patch - a.patch)
+  if (!tags.length) throw new Error("No stable OpenCode V2 release tags found.")
+  return tags[0].tag
+}
+export async function latestOpenCode() {
+  return newestV2(
+    await git(["ls-remote", "--tags", "--refs", "https://github.com/anomalyco/opencode.git", "refs/tags/v2.*"]),
+  )
+}
+export type TreeEntry = { type: "blob" | "tree"; sha: string; path: string }
+export interface Upstream {
+  repo: string
+  ref: string
+  commit: string
+  tree: TreeEntry[]
+  read(path: string): Promise<string>
+  grep(pattern: string, paths: string[]): Promise<{ path: string; match: string }[]>
+}
+
+/** Fetch upstream data without checking out or executing any upstream files. Always resolve the live ref first. */
+export async function upstream(repo: string, ref = "HEAD"): Promise<Upstream> {
+  if (!/^(modelcontextprotocol\/(?:modelcontextprotocol|ext-[\w-]+)|anomalyco\/opencode)$/.test(repo))
+    throw new Error(`Unexpected upstream repo: ${repo}`)
+  const url = `https://github.com/${repo}.git`
+  const refs = await git(["ls-remote", "--symref", url, ref, ...(ref === "HEAD" ? [] : [`${ref}^{}`])])
+  const lines = refs
+    .trim()
+    .split("\n")
+    .map((line) => line.split("\t"))
+  const revision = (lines.find(([, name]) => name === `${ref}^{}`) ??
+    lines.find(([sha, name]) => name === ref && oid.test(sha)))?.[0]
+  if (!revision || !oid.test(revision)) throw new Error(`Cannot resolve ${repo} ${ref}.`)
+  const label =
+    ref === "HEAD"
+      ? (lines.find(([s]) => s.startsWith("ref: refs/heads/"))?.[0].slice("ref: refs/heads/".length) ?? ref)
+      : ref.replace(/^refs\/tags\//, "")
+  const dir = join(cache, repo + ".git")
+  await mkdir(dir, { recursive: true })
+  if (!(await stat(join(dir, "HEAD")).catch(() => undefined))) await git(["init", "--quiet", "--bare", dir])
+  const local = (args: string[], noMatchesOK = false) => git(["--git-dir", dir, ...args], noMatchesOK)
+  try {
+    await local(["cat-file", "-e", `${revision}^{commit}`])
+  } catch {
+    await local(["fetch", "--quiet", "--no-tags", "--depth=1", url, revision])
+  }
+  const commit = (await local(["rev-parse", `${revision}^{commit}`])).trim()
+  const raw = await local(["ls-tree", "-r", "-t", "-z", commit])
+  const tree = raw
+    .split("\0")
+    .filter(Boolean)
+    .flatMap((row) => {
+      const m = /^\d+ (blob|tree) ([a-f0-9]+)\t([\s\S]+)$/.exec(row)
+      return m ? [{ type: m[1] as "blob" | "tree", sha: m[2], path: m[3] }] : []
+    })
+  return {
+    repo,
+    ref: label,
+    commit,
+    tree,
+    read: (path) => local(["show", `${commit}:${path}`]),
+    async grep(pattern, paths) {
+      const result = await local(
+        ["grep", "--no-color", "--full-name", "--null", "-I", "-H", "-o", "-E", "-e", pattern, commit, "--", ...paths],
+        true,
+      )
+      // git prints <commit>:<path>\0<match>\n; the match pattern is single-line.
+      return [...result.matchAll(/(?:^|\n)[a-f0-9]+:([^\0]+)\0([^\n]+)/g)].map(([, path, match]) => ({ path, match }))
+    },
+  }
+}

@@ -62,68 +62,92 @@ async function service(t: TestContext, config: Record<string, unknown>) {
   }
 }
 
-test("unmodified OpenCode: capture native extension negotiation and skill registry", { skip: !cli }, async (t) => {
-  const advertised: string[][] = [],
-    paths: (string | undefined)[] = [],
-    methods: string[] = []
-  const uri = "skill://fixture/probe/SKILL.md"
-  const text = "---\nname: probe\ndescription: Test skill\n---\nHello\n"
-  const server = await http(t, (req, res) => {
-    paths.push(req.url)
-    return mcp(req, res, (method, params) => {
-      methods.push(method)
-      advertised.push(Object.keys(params?._meta?.[prefix + "clientCapabilities"]?.extensions ?? {}).sort())
-      if (method === "server/discover")
-        return discovery(
-          Object.fromEntries(
-            [...["tasks", "skills", "events", "ui"].map((id) => prefix + id), ...Object.values(authExtensions)].map(
-              (id) => [id, {}],
-            ),
-          ),
-        )
-      if (method === "tools/list")
-        return {
-          tools: [
-            { name: "chart", inputSchema: { type: "object" }, _meta: { ui: { resourceUri: "ui://probe/chart" } } },
-          ],
-        }
-      if (method === "skills/list")
-        return {
-          skills: [
-            {
-              uri,
-              frontmatter: { name: "probe", description: "Test skill" },
-              resources: [
+const mcpFlags = (process.env.TEST_MCP_FLAGS ?? "mcp_skills").split(",").filter(Boolean)
+const profiles = {
+  default: {},
+  experimental: { experimental: { all_flags: true, ...Object.fromEntries(mcpFlags.map((name) => [name, true])) } },
+}
+for (const [profile, settings] of Object.entries(profiles)) {
+  test(
+    `unmodified OpenCode (${profile}): native extension negotiation and skill registry`,
+    { skip: !cli },
+    async (t) => {
+      const advertised: Record<string, unknown>[] = [],
+        paths: (string | undefined)[] = [],
+        methods: string[] = []
+      const uri = "skill://fixture/probe/SKILL.md"
+      const text = "---\nname: probe\ndescription: Test skill\n---\nHello\n"
+      const server = await http(t, (req, res) => {
+        paths.push(req.url)
+        return mcp(req, res, (method, params) => {
+          methods.push(method)
+          const extensions = params?._meta?.[prefix + "clientCapabilities"]?.extensions
+          if (extensions) advertised.push(extensions)
+          if (method === "server/discover")
+            return discovery(
+              Object.fromEntries(
+                [...["tasks", "skills", "events", "ui"].map((id) => prefix + id), ...Object.values(authExtensions)].map(
+                  (id) => [id, {}],
+                ),
+              ),
+            )
+          if (method === "tools/list")
+            return {
+              tools: [
+                { name: "chart", inputSchema: { type: "object" }, _meta: { ui: { resourceUri: "ui://probe/chart" } } },
+              ],
+            }
+          if (method === "skills/list")
+            return {
+              skills: [
                 {
                   uri,
-                  size: Buffer.byteLength(text),
-                  digest: "sha256:" + createHash("sha256").update(text).digest("hex"),
+                  frontmatter: { name: "probe", description: "Test skill" },
+                  resources: [
+                    {
+                      uri,
+                      size: Buffer.byteLength(text),
+                      digest: "sha256:" + createHash("sha256").update(text).digest("hex"),
+                    },
+                  ],
                 },
               ],
-            },
-          ],
-        }
-      if (method === "resources/list") return { resources: [] }
-      if (method === "resources/templates/list") return { resourceTemplates: [] }
-    })
-  })
-  const get = await service(t, {
-    experimental: { mcp_skills: true },
-    mcp: { servers: { probe: { type: "remote", url: `${server}/mcp`, oauth: false } } },
-  })
-  const version = (await get<{ version: string }>("/api/info")).version
-  await until(async () =>
-    (await get<{ data: { id: string }[] }>("/api/skill")).data.some((s) => s.id === "probe:probe"),
+            }
+          if (method === "resources/list") return { resources: [] }
+          if (method === "resources/templates/list") return { resourceTemplates: [] }
+        })
+      })
+      const get = await service(t, {
+        ...settings,
+        mcp: { servers: { probe: { type: "remote", url: `${server}/mcp`, oauth: false } } },
+      })
+      const version = (await get<{ version: string }>("/api/info")).version
+      if (process.env.TEST_OPENCODE_VERSION)
+        assert.equal(version, process.env.TEST_OPENCODE_VERSION, "Wrong release binary")
+      await until(async () =>
+        (await get<ServerList>("/api/mcp")).data.some((s) => s.name === "probe" && s.status.status === "connected"),
+      )
+      assert.ok(methods.includes("server/discover"))
+      const expected =
+        profile === "experimental" ? { [prefix + "events"]: {}, [prefix + "skills"]: {} } : { [prefix + "events"]: {} }
+      assert.ok(advertised.length, "No client extension capabilities observed")
+      t.diagnostic(
+        `OpenCode ${version}, ${profile}, no third-party plugins: ${JSON.stringify(Object.assign({}, ...advertised))}`,
+      )
+      for (const extensions of advertised) assert.deepEqual(extensions, expected)
+      const registered = async () =>
+        (await get<{ data: { id: string }[] }>("/api/skill")).data.some((s) => s.id === "probe:probe")
+      if (profile === "experimental") await until(registered)
+      else assert.equal(await registered(), false, "MCP Skills now available with default flags")
+      assert.equal(methods.includes("skills/list"), profile === "experimental")
+      assert.deepEqual([...new Set(paths)], ["/mcp"])
+    },
   )
-  assert.ok(methods.includes("server/discover") && methods.includes("skills/list"))
-  assert.deepEqual([...new Set(advertised.flat())].sort(), [prefix + "events", prefix + "skills"])
-  assert.deepEqual([...new Set(paths)], ["/mcp"])
-  t.diagnostic(`OpenCode ${version}, no third-party plugins; client extensions: events, skills. No card request.`)
-})
+}
 
 test(
   "installed OpenCode resolves all six plugin packages and connects a server selected by card",
-  { skip: !cli },
+  { skip: !cli || process.env.TEST_OPENCODE_NATIVE_ONLY === "1" },
   async (t) => {
     const url = await http(t, (req, res) => {
       if (req.url === "/card")
@@ -195,46 +219,49 @@ test(
   },
 )
 
-test(
-  "native MCP OAuth client credentials fields do not perform a headless machine grant",
-  { skip: !cli },
-  async (t) => {
-    const grants: (string | undefined)[] = []
-    const url = await http(t, async (req, res) => {
-      if (req.url === "/token") {
-        grants.push(req.method)
-        return json(res, {}, 400)
-      }
-      if (req.url?.includes("oauth-protected-resource"))
-        return json(res, { resource: `${url}/mcp`, authorization_servers: [url] })
-      if (req.url?.includes(".well-known"))
-        return json(res, {
-          issuer: url,
-          token_endpoint: `${url}/token`,
-          authorization_endpoint: `${url}/authorize`,
-          grant_types_supported: ["client_credentials"],
-          response_types_supported: ["code"],
-          token_endpoint_auth_methods_supported: ["client_secret_basic"],
+for (const [profile, settings] of Object.entries(profiles)) {
+  test(
+    `native MCP OAuth (${profile}): pre-registered client fields do not perform a headless machine grant`,
+    { skip: !cli },
+    async (t) => {
+      const grants: (string | undefined)[] = []
+      const url = await http(t, async (req, res) => {
+        if (req.url === "/token") {
+          grants.push(req.method)
+          return json(res, {}, 400)
+        }
+        if (req.url?.includes("oauth-protected-resource"))
+          return json(res, { resource: `${url}/mcp`, authorization_servers: [url] })
+        if (req.url?.includes(".well-known"))
+          return json(res, {
+            issuer: url,
+            token_endpoint: `${url}/token`,
+            authorization_endpoint: `${url}/authorize`,
+            grant_types_supported: ["client_credentials"],
+            response_types_supported: ["code"],
+            token_endpoint_auth_methods_supported: ["client_secret_basic"],
+          })
+        json(res, {}, 401, {
+          "www-authenticate": `Bearer resource_metadata="${url}/.well-known/oauth-protected-resource"`,
         })
-      json(res, {}, 401, {
-        "www-authenticate": `Bearer resource_metadata="${url}/.well-known/oauth-protected-resource"`,
       })
-    })
-    const get = await service(t, {
-      mcp: {
-        servers: {
-          machine: {
-            type: "remote",
-            url: `${url}/mcp`,
-            oauth: { client_id: "machine", client_secret: "test-fixture" },
+      const get = await service(t, {
+        ...settings,
+        mcp: {
+          servers: {
+            machine: {
+              type: "remote",
+              url: `${url}/mcp`,
+              oauth: { client_id: "machine", client_secret: "test-fixture" },
+            },
           },
         },
-      },
-    })
-    await until(async () =>
-      (await get<ServerList>("/api/mcp")).data.some((s) => s.name === "machine" && s.status.status === "needs_auth"),
-    )
-    assert.deepEqual(grants, [])
-  },
-)
+      })
+      await until(async () =>
+        (await get<ServerList>("/api/mcp")).data.some((s) => s.name === "machine" && s.status.status === "needs_auth"),
+      )
+      assert.deepEqual(grants, [])
+    },
+  )
+}
 type ServerList = { data: { name: string; status: { status: string } }[] }
