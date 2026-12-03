@@ -53,3 +53,23 @@ export function questionAnswer(
   }
   return { ...answer }
 }
+
+export function requestCode(form: TaskForm) {
+  return form.id.slice(-12)
+}
+
+export function numberedQuestion(form: TaskForm) {
+  const native = questionForm(form, { yes: "Yes", no: "No" })
+  const field = native.fields[0]
+  if (native === form || field.type !== "string" || !field.options) return
+  const options = field.options
+  return {
+    prompt: field.description ?? form.title,
+    options,
+    answer(number: number) {
+      const option = options[number - 1]
+      if (!option) throw new Error(`Choose a number from 1 to ${options.length}.`)
+      return questionAnswer(form, native, { [field.key]: option.value })
+    },
+  }
+}

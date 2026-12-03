@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import tasks from "../src/tasks.ts"
 import type { Json } from "../src/shared/types.ts"
-import { questionAnswer, questionForm } from "../src/tasks/choices.ts"
+import { questionAnswer, questionForm, requestCode } from "../src/tasks/choices.ts"
 import type { PendingForms, TaskForm } from "../src/tasks/rpc.ts"
 import { context, discovery, http, mcp, prefix, until } from "./helpers.ts"
 
@@ -149,8 +149,14 @@ test("native task forms preserve server labels, scope replies to the session, an
   assert.deepEqual((await ctx.rpc<PendingForms>("pending", { sessionID: "ses_other" })).forms, [])
   await ctx.rpc("reply", { ...reply, sessionID: "ses_other" })
   await assert.rejects(ctx.rpc("reply", { ...reply, answer: { meaning: "invalid" } }), /does not match/)
+  const code = requestCode(selected.form)
+  const status = await ctx.run("mcp_task_status", { handle }, sessionID)
+  assert.ok(status.includes("1. Programming language"))
+  assert.ok(status.includes(`/mcp-task-answer ${code} <number>`))
+  await assert.rejects(ctx.command("mcp-task-answer", `${code} 1`, "ses_other"), /No matching pending/)
+  await assert.rejects(ctx.command("mcp-task-answer", `${code} 8`, sessionID), /Choose a number from 1 to 2/)
   assert.deepEqual(responses, [])
-  await Promise.all([ctx.rpc("reply", reply), ctx.rpc("reply", reply)])
+  await Promise.all([ctx.command("mcp-task-answer", `${code} 1`, sessionID), ctx.rpc("reply", reply)])
   assert.deepEqual(responses, [{ "choose meaning": { action: "accept", content: { meaning: "programming" } } }])
   assert.deepEqual((await pending()).forms, [])
 })

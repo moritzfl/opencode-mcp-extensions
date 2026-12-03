@@ -22,6 +22,7 @@ import { input } from "./shared/schema.ts"
 import { argumentHeaders } from "./shared/headers.ts"
 import { taskWire } from "./tasks/wire.ts"
 import { taskForm } from "./tasks/forms.ts"
+import { numberedQuestion, requestCode } from "./tasks/choices.ts"
 import { TaskForms, type PendingForms } from "./tasks/rpc.ts"
 
 const initial = {
@@ -140,10 +141,26 @@ export default Plugin.define({
       if (state.taskId !== record.taskId) throw new Error("MCP server returned a different task ID.")
       return state
     }
-    function report(state: DetailedTaskV2) {
+    function report(state: DetailedTaskV2, record: TaskRecord) {
       if (state.status === "completed") return visibleResult(state.result)
       if (state.status === "failed") return state.error.message
-      if (state.status === "input_required") return JSON.stringify(state.inputRequests)
+      if (state.status === "input_required") {
+        return Object.entries(state.inputRequests)
+          .map(([key, request]) => {
+            const prompt = request.method === "elicitation/create" && taskForm(record, key, request.params)
+            const question = prompt && numberedQuestion(prompt.form)
+            if (!prompt || !question) return JSON.stringify({ [key]: request })
+            const command = `/mcp-task-answer ${requestCode(prompt.form)}`
+            return [
+              question.prompt,
+              ...question.options.map(
+                ({ label, description }, index) => `${index + 1}. ${label}${description ? ` — ${description}` : ""}`,
+              ),
+              `Answer with \`${command} <number>\` or \`${command} dismiss\`.`,
+            ].join("\n")
+          })
+          .join("\n\n")
+      }
       return state.statusMessage ?? state.status
     }
     async function respond(record: TaskRecord, key: string, reply: ElicitResultV2, formID?: string) {
@@ -219,7 +236,7 @@ export default Plugin.define({
             delivery: "queue",
             resume: true,
             description: `MCP task ${state.status}`,
-            text: `MCP task ${record.handle} on ${record.server} (${record.tool}): ${state.status}\n${report(state)}`,
+            text: `MCP task ${record.handle} on ${record.server} (${record.tool}): ${state.status}\n${report(state, record)}`,
           })
           if (!input) {
             await ctx.storage.remove(storeKey(record.handle))
@@ -327,8 +344,9 @@ export default Plugin.define({
         "Read the current status or pending input of a task in this session.",
         handleInput,
         async ({ handle }, call) => {
-          const state = await snapshot(await check(handle, call), call.signal)
-          return { content: `${state.status}\n${report(state)}` }
+          const record = await check(handle, call)
+          const state = await snapshot(record, call.signal)
+          return { content: `${state.status}\n${report(state, record)}` }
         },
       )
       add("cancel", "Request cooperative cancellation of a task.", handleInput, async ({ handle }, call) => {
@@ -341,10 +359,35 @@ export default Plugin.define({
     await ctx.command.transform((editor) =>
       editor.add({
         name: "mcp-task-answer",
-        description: "Answer a task: <handle> <input key> <JSON elicitation response>",
+        description: "Answer a numbered MCP task question or submit a JSON response.",
         execute: async ({ sessionID, prompt }) => {
+          const numbered = /^([\da-f]{12})\s+(\d+|dismiss)$/.exec(prompt.text.trim())
+          if (numbered) {
+            const [, code, answer] = numbered
+            const matches = [...running.values()].flatMap(({ task }) =>
+              task.record.sessionID === sessionID
+                ? (task.forms ?? [])
+                    .filter(({ form }) => requestCode(form) === code)
+                    .map((prompt) => ({ handle: task.record.handle, prompt }))
+                : [],
+            )
+            if (matches.length !== 1) throw new Error("No matching pending task question in this session.")
+            const [{ handle, prompt: pending }] = matches
+            const question = numberedQuestion(pending.form)
+            if (!question) throw new Error("This request does not have numbered choices.")
+            const reply = ElicitResultV2Schema.parse(
+              answer === "dismiss"
+                ? { action: "cancel" }
+                : { action: "accept", content: question.answer(Number(answer)) },
+            )
+            await respond(await check(handle, { sessionID }), pending.key, reply, pending.form.id)
+            return
+          }
           const match = /^(\S+)\s+(\S+)\s+([\s\S]+)$/.exec(prompt.text.trim())
-          if (!match) throw new Error('Usage: /mcp-task-answer <handle> <key> {"action":"accept","content":{...}}')
+          if (!match)
+            throw new Error(
+              'Usage: /mcp-task-answer <code> <number|dismiss> or /mcp-task-answer <handle> <key> {"action":"accept","content":{...}}',
+            )
           const [, handle, key, json] = match
           const reply = ElicitResultV2Schema.parse(JSON.parse(json))
           await respond(await check(handle, { sessionID }), key, reply)

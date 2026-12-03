@@ -134,7 +134,14 @@ For remote servers you can also use either `auth` object above. `headersFromEnv`
 
 Open the originating session in Desktop to answer. A single Yes/No field or a closed list of two to five options uses OpenCode's numbered Question panel. Select a row and click **Submit**. **No** answers the question; **Dismiss** cancels the input request. Longer lists, multiple fields, and free-text fields use the native form. The assistant can explain the question; the person using the panel supplies the answer.
 
-For clients without the Desktop form, or for a request the form cannot display, use:
+In the TUI or through ACP, short questions include numbered choices and a request code. For example, choose option 2 or dismiss the request with:
+
+```text
+/mcp-task-answer 4ac23f01b629 2
+/mcp-task-answer 4ac23f01b629 dismiss
+```
+
+Use the code from your task's input update. If your ACP client does not display background updates, ask for the task's current status to see the choices and code. For other requests, submit a JSON response:
 
 ```text
 /mcp-task-answer <handle> <input-key> {"action":"accept","content":{"approved":true}}

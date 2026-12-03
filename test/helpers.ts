@@ -173,10 +173,10 @@ export function context(options: unknown, store = new Map<string, Json>()) {
       assert.ok(tool, name)
       return (await tool.execute(input, { ...call, sessionID })).content
     },
-    async command(name: string, text: string) {
+    async command(name: string, text: string, sessionID = call.sessionID) {
       const cmd = commands.get(name)
       assert.ok(cmd, name)
-      await cmd.execute({ sessionID: call.sessionID, prompt: { text } })
+      await cmd.execute({ sessionID, prompt: { text } })
     },
     async rpc<T>(name: string, input: unknown) {
       return (await handlers[name](input, call)) as T
