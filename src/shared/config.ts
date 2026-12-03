@@ -1,0 +1,75 @@
+import { Schema as S } from "effect"
+
+export function endpoint(value: string) {
+  const url = new URL(value)
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
+  if (
+    url.username ||
+    url.password ||
+    url.hash ||
+    !(url.protocol === "https:" || (loopback && url.protocol === "http:"))
+  ) {
+    throw new Error("Use HTTPS (or HTTP on loopback), without URL credentials or a fragment.")
+  }
+  return url
+}
+
+export const address = S.String.check(
+  S.makeFilter(
+    (value) => {
+      try {
+        endpoint(value)
+        return true
+      } catch {
+        return false
+      }
+    },
+    { message: "Expected HTTPS URL or loopback HTTP URL" },
+  ),
+)
+export const envName = S.String.check(S.isPattern(/^[A-Za-z_][A-Za-z0-9_]*$/))
+export const text = S.String.check(S.isMinLength(1))
+const common = { issuer: address, clientId: text, scope: S.optionalKey(S.String) }
+export const credentials = S.Struct({
+  type: S.Literal("client-credentials"),
+  ...common,
+  secretEnv: S.optionalKey(envName),
+  privateKeyEnv: S.optionalKey(envName),
+  algorithm: S.optionalKey(S.Literals(["RS256", "PS256", "ES256", "EdDSA"])),
+}).check(
+  S.makeFilter((v) => Boolean(v.secretEnv) !== Boolean(v.privateKeyEnv) || "Set either secretEnv or privateKeyEnv."),
+)
+export const enterprise = S.Struct({
+  type: S.Literal("enterprise-auth"),
+  ...common,
+  secretEnv: envName,
+  idpTokenEndpoint: address,
+  idpClientId: text,
+  idpSecretEnv: S.optionalKey(envName),
+  idTokenFile: S.optionalKey(text),
+  idTokenEnv: S.optionalKey(envName),
+}).check(
+  S.makeFilter((v) => Boolean(v.idTokenFile) !== Boolean(v.idTokenEnv) || "Set either idTokenFile or idTokenEnv."),
+)
+export const auth = S.Union([credentials, enterprise])
+export const remote = S.Struct({
+  url: address,
+  auth: S.optionalKey(auth),
+  headersFromEnv: S.optionalKey(S.Record(S.String, envName)),
+})
+const local = S.Struct({
+  command: S.NonEmptyArray(text),
+  cwd: S.optionalKey(S.String),
+  env: S.optionalKey(S.Array(envName)),
+})
+export const serverName = S.String.check(S.isPattern(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/))
+export const servers = S.Record(serverName, S.Union([remote, local]))
+export type Servers = typeof servers.Type
+export type Remote = typeof remote.Type
+export type Auth = typeof auth.Type
+export const strict = { onExcessProperty: "error" } as const
+
+export function env(name: string) {
+  if (!Object.hasOwn(process.env, name) || !process.env[name]) throw new Error(`Missing environment variable ${name}.`)
+  return process.env[name]!
+}

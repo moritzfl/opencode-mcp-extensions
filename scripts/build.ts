@@ -1,0 +1,63 @@
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises"
+import { existsSync } from "node:fs"
+import { build } from "esbuild"
+import { build as buildGui } from "vite"
+import { gui } from "@opencode/plugin/gui/vite"
+
+const { version, devDependencies } = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"))
+
+for (const file of (await readdir("src")).filter((file) => file.endsWith(".ts"))) {
+  const plugin = file.slice(0, -3)
+  const name = `mcp-${plugin}`
+  const directory = `dist/${name}`
+  await mkdir(directory, { recursive: true })
+  const entries: Record<string, string> = { server: `src/${file}` }
+  if (plugin === "client-credentials" || plugin === "enterprise-auth") entries.proxy = "src/auth/proxy.ts"
+  if (existsSync(`src/${plugin}/relay.ts`)) entries.relay = `src/${plugin}/relay.ts`
+  await build({
+    entryPoints: entries,
+    outdir: directory,
+    platform: "node",
+    target: "node22",
+    format: "esm",
+    bundle: true,
+    external: ["@opencode/plugin", "@opencode/plugin/*"],
+    banner: {
+      js: 'import { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);',
+    },
+  })
+  const exports: Record<string, string> = { ".": "./server.js" }
+  if (existsSync(`src/${plugin}/gui.tsx`)) {
+    exports["./gui-experimental"] = "./gui-experimental.cjs"
+    const sandbox = await build({
+      entryPoints: [`src/${plugin}/sandbox.ts`],
+      bundle: true,
+      format: "iife",
+      platform: "browser",
+      write: false,
+      minify: true,
+    })
+    const html = `<!doctype html><style>html,body{margin:0;height:100%}</style><body><script>${sandbox.outputFiles[0].text.replaceAll("</script", "<\\/script")}</script></body>`
+    await buildGui({
+      configFile: false,
+      define: { __MCP_SANDBOX_URL__: JSON.stringify(`data:text/html;base64,${Buffer.from(html).toString("base64")}`) },
+      plugins: [gui({ entry: `src/${plugin}/gui.tsx`, outFile: `${directory}/gui-experimental.cjs` })],
+      esbuild: { jsx: "automatic" },
+      build: { emptyOutDir: false },
+    })
+  }
+  await writeFile(
+    `${directory}/package.json`,
+    JSON.stringify(
+      {
+        name: `opencode-${name}`,
+        version,
+        type: "module",
+        exports,
+        peerDependencies: { "@opencode/plugin": devDependencies["@opencode/plugin"] },
+      },
+      null,
+      2,
+    ) + "\n",
+  )
+}
