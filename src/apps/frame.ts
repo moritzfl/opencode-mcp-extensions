@@ -7,7 +7,7 @@ export interface ViewApi {
 }
 
 // A build-time constant containing only the bundled trusted sandbox proxy.
-declare const __MCP_SANDBOX_URL__: string
+declare const __MCP_SANDBOX_HTML__: string
 
 export function mountFrame(frame: HTMLIFrameElement, view: AppView, api: ViewApi, onError: (error: Error) => void) {
   frame.setAttribute("sandbox", "allow-scripts")
@@ -61,7 +61,8 @@ export function mountFrame(frame: HTMLIFrameElement, view: AppView, api: ViewApi
     .then(() => {
       if (!closed) {
         frame.addEventListener("load", onLoad)
-        frame.src = `${__MCP_SANDBOX_URL__}#${encodeURIComponent(location.origin)}`
+        // Sandboxed data: URLs trigger a Chromium origin check under Desktop's oc: scheme.
+        frame.srcdoc = `<!doctype html><html data-host-origin="${encodeURIComponent(location.origin)}">${__MCP_SANDBOX_HTML__}</html>`
       }
     })
     .catch((error) => {

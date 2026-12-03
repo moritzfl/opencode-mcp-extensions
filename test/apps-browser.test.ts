@@ -54,7 +54,12 @@ test(
     assert.equal(await app.locator("body").getAttribute("data-result"), "Chart ready")
     assert.equal(await page.locator("iframe").getAttribute("sandbox"), "allow-scripts")
     assert.equal(await sandbox.locator("iframe").getAttribute("sandbox"), "allow-scripts")
-    assert.equal(await app.locator("body").evaluate(() => window.origin), "null")
+    assert.equal(await sandbox.locator("body").evaluate(() => window.origin), "null")
+    assert.deepEqual(await app.locator("body").evaluate(() => [window.origin, document.baseURI, document.referrer]), [
+      "null",
+      "about:blank",
+      "",
+    ])
     assert.deepEqual(errors, [])
   },
 )

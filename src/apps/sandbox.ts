@@ -1,7 +1,7 @@
-// Runs in the trusted outer frame, at an opaque data: origin distinct from
+// Runs in the trusted outer frame, at a sandboxed origin distinct from
 // Desktop. The untrusted resource runs in a second, script-only sandbox.
 import { policy } from "./csp.ts"
-const hostOrigin = decodeURIComponent(location.hash.slice(1))
+const hostOrigin = decodeURIComponent(document.documentElement.dataset.hostOrigin!)
 const upstreamOrigin = hostOrigin === "null" ? "*" : hostOrigin
 const ready = "ui/notifications/sandbox-resource-ready"
 let frame: HTMLIFrameElement | undefined

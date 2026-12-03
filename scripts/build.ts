@@ -37,10 +37,12 @@ for (const file of (await readdir("src")).filter((file) => file.endsWith(".ts"))
       write: false,
       minify: true,
     })
-    const html = `<!doctype html><style>html,body{margin:0;height:100%}</style><body><script>${sandbox.outputFiles[0].text.replaceAll("</script", "<\\/script")}</script></body>`
+    const script = sandbox.outputFiles[0].text.replaceAll("</script", "<\\/script")
+    // Keep the Desktop URL out of the child document's inherited base URL.
+    const html = `<head><base href="about:blank"><style>html,body{margin:0;height:100%}</style></head><body><script>${script}</script></body>`
     await buildGui({
       configFile: false,
-      define: { __MCP_SANDBOX_URL__: JSON.stringify(`data:text/html;base64,${Buffer.from(html).toString("base64")}`) },
+      define: { __MCP_SANDBOX_HTML__: JSON.stringify(html) },
       plugins: [gui({ entry: `src/${plugin}/gui.tsx`, outFile: `${directory}/gui-experimental.cjs` })],
       esbuild: { jsx: "automatic" },
       build: { emptyOutDir: false },
