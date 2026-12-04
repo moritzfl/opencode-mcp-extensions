@@ -4,13 +4,12 @@
     "OpenCode development": {
       "repo": "anomalyco/opencode",
       "ref": "dev",
-      "commit": "b6eedbdcc2cd30f4b528c0ba2e44aab7c246cb12",
+      "commit": "8036fccf0b72912e7b0f175e0c86c23d09467a28",
       "facts": {
         "MCP dependency: @modelcontextprotocol/client": "2.4.0",
         "MCP dependency: @modelcontextprotocol/core": "2.4.0",
         "MCP dependency: @modelcontextprotocol/server": "2.4.0",
         "experimental.console_watches": "Watch Slack threads, GitHub pull requests, issues, commits and Actions runs, and the workspace's MCP servers' events through OpenCode Console, and wake sessions when they change.",
-        "experimental.mcp_resilience": "Keep MCP tools available through dropped connections and reconnect on demand, using saved tool listings during startup.",
         "experimental.mcp_skills": "Load skills from MCP servers that offer them (the io.modelcontextprotocol/skills extension), named <server>:<skill>.",
         "source reference: @modelcontextprotocol/client/ext/skills": "packages/core/src/mcp/client.ts",
         "source reference: events/list": "packages/core/src/mcp/client.ts",
@@ -28,17 +27,18 @@
       },
       "files": {
         "packages/core/src/flag/resolve.ts": "db9c1fa5573c06f2d09faade4995fce63d867c6f",
-        "packages/core/src/mcp/client.ts": "3f23ec976a2c59a9d086e7253c04f1841ee01536",
-        "packages/core/src/mcp/connection.ts": "5d9c2f67cd60be7e918e795a710ca3b10d06e1bb",
-        "packages/core/src/mcp/errors.ts": "b20166027b24cb216a434b630d0424a92045bb31",
+        "packages/core/src/mcp/client.ts": "2efdb9ab63ce13f8f59fc6b1aa742480212d4d86",
+        "packages/core/src/mcp/connection.ts": "320e516b1df2c5d5f89e08d5fb6b110a1707881a",
+        "packages/core/src/mcp/errors.ts": "9ea5c902cd7a215e4f8687d19d3308442a619818",
         "packages/core/src/mcp/event-stream.ts": "b1bf84b90d4fc1d11e1fe3c377f281132822fa12",
-        "packages/core/src/mcp/index.ts": "a98b02ecf1eeb0e5ade3bd559e0581ccef2cfdda",
+        "packages/core/src/mcp/index.ts": "8478ca445a90649a64d7c917ac7ba706a762ce75",
         "packages/core/src/mcp/instructions.ts": "0c5733c033591db512b65bb7035f5955835a6a78",
-        "packages/core/src/mcp/oauth.ts": "636e646bc2ee325373f92729f6364d2d0709bc77",
-        "packages/core/src/mcp/pool.ts": "ee557a3e3079ee52c3acc080dadcca40ff7e0059",
-        "packages/core/src/mcp/resilience.ts": "54ca4ad8d4b6a4635d58d970ad3e07330c57107d",
+        "packages/core/src/mcp/lifecycle.ts": "d8426bd6dba4dd6291b43a83854a3af0815f61cb",
+        "packages/core/src/mcp/oauth.ts": "949a591061a912094d3cb509f884fc192e625939",
+        "packages/core/src/mcp/pool.ts": "853aea1c00ede072d8b2d7003b06932a9da1c4b3",
+        "packages/core/src/mcp/resilience.ts": "54d1ddfa3e8d97b996934b422f869fc1263ae361",
         "packages/core/src/mcp/socket-client.ts": "a7f07bb64f289d4afb77cb5060490a02f690ec0f",
-        "packages/core/src/mcp/stdio.ts": "d8b65f5d63834501bd8a066200a31f03844ab5f3",
+        "packages/core/src/mcp/stdio.ts": "11e1717f78f25d0181ab7ff87495e2fa613930af",
         "packages/core/src/mcp/target.ts": "f7c7f0629e3c8cd9b3e716962394da40c974eaaf",
         "packages/core/src/plugin/mcp-codemode-defaults.ts": "b5575020d072b0f82f30c05735f6796348c251dc",
         "packages/core/src/plugin/mcp-skill.ts": "c29a985907d1e3ba6710cbc2cac235a084e428aa",
@@ -47,7 +47,7 @@
         "packages/schema/src/config/mcp.ts": "1a684794304fb40aecca06d47452dadcfeccbd92",
         "packages/schema/src/mcp-event.ts": "dc11ee20acd5efa1691f31c16a5ffc7dd3dbc4b9",
         "packages/schema/src/mcp.ts": "1da00e92a3ea947f5fdc2ad551b78c802f2cf94b",
-        "patches/@modelcontextprotocol%2Fclient@2.4.0.patch": "f0d8951a7c1923f386c31d068d20dcf1b9dff830"
+        "patches/@modelcontextprotocol%2Fclient@2.4.0.patch": "adb88b45d8c23f54e19e2e02d3903b02ba962f2f"
       }
     },
     "OpenCode release": {
