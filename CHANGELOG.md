@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-04
+
+### Fixed
+
+- Remove the extra scrollbar around embedded MCP Apps in OpenCode Desktop.
+
 ## [0.2.0] - 2026-12-03
 
 ### Changed
@@ -23,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Render interactive MCP Apps inside Desktop conversations.
 - Use poll-only and webhook-only MCP Events in OpenCode's native event automations.
 
-[Unreleased]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/moritzfl/opencode-mcp-extensions/commits/v0.1.0
