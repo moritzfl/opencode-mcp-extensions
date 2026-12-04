@@ -62,6 +62,9 @@ test(
       "",
     ])
 
+    // The sandbox proxy must not add its own scrollbar around the App.
+    assert.equal(await sandbox.locator("html").evaluate((root) => root.scrollHeight - root.clientHeight), 0)
+
     const question = page.locator("body[data-task-form]")
     await question.waitFor({ state: "attached" })
     const form = JSON.parse((await question.getAttribute("data-task-form"))!)

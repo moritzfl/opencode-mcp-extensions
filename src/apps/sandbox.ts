@@ -16,7 +16,7 @@ window.addEventListener("message", (event: MessageEvent) => {
       frame.sandbox.add("allow-scripts")
       frame.title = "MCP App content"
       frame.referrerPolicy = "no-referrer"
-      frame.style.cssText = "width:100%;height:100%;border:0"
+      frame.style.cssText = "display:block;width:100%;height:100%;border:0"
       frame.srcdoc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${policy(data.params.csp)}">${data.params.html}`
       // A later navigation creates a different document at the same WindowProxy.
       frame.addEventListener(
