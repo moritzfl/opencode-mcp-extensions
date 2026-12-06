@@ -232,6 +232,7 @@ class TokenCache {
 
   async exclusiveToken(options: LoginOptions, run: () => Promise<string>): Promise<string> {
     const { lock } = this.paths(options)
+    await mkdir(dirname(lock), { recursive: true, mode: 0o700 })
     const started = Date.now()
     const timeout = options.timeoutMs ?? LOGIN_TIMEOUT_MS
     for (;;) {
