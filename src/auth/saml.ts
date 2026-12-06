@@ -198,6 +198,11 @@ export async function samlLogin(config: Enterprise, options: LoginOptions = {}):
       ? await readFile(login.certificateFile, "utf8")
       : undefined
   if (!certificate) throw new Error("SAML login requires an IdP certificate.")
+  const decryptionKey = login.decryptionKeyEnv
+    ? env(login.decryptionKeyEnv)
+    : login.decryptionKeyFile
+      ? await readFile(login.decryptionKeyFile, "utf8")
+      : undefined
   const configured = acsUrl(login)
   const state = randomBytes(32).toString("base64url")
   const callback = await acsServer(
@@ -210,6 +215,7 @@ export async function samlLogin(config: Enterprise, options: LoginOptions = {}):
         idpIssuer: login.issuer,
         callbackUrl: callbackUrl.href,
         idpCert: certificate,
+        ...(decryptionKey ? { decryptionPvk: decryptionKey } : {}),
         audience: login.audience ?? login.spEntityId,
         identifierFormat: login.identifierFormat ?? null,
         forceAuthn: login.forceAuthn ?? false,

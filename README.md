@@ -202,7 +202,8 @@ Register the SP entity ID and ACS URL with the IdP. The ACS URL must be HTTP loo
 requires an exact URL. The plugin validates the signed assertion, exchanges the bare assertion for a refresh token, then
 exchanges that refresh token for the ID-JAG. `wantAssertionsSigned` defaults to `true`; set it to `false` only with
 `wantAuthnResponseSigned: true`. `validateInResponseTo` defaults to `always`; use `ifPresent` or `never` only for an IdP
-that cannot preserve the request ID.
+that cannot preserve the request ID. For encrypted assertions, set `decryptionKeyFile` or `decryptionKeyEnv` to the SP
+private key.
 
 Use `/mcp-sso-login [server]` to start the browser sign-in before opening a session, `/mcp-sso-logout [server]` to
 remove the cached identity, and `/mcp-status probe` to check the connection. The server name can be omitted when only

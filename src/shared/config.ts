@@ -53,6 +53,8 @@ export const login = S.Struct({
   entryPoint: S.optionalKey(address),
   certificate: S.optionalKey(text),
   certificateFile: S.optionalKey(text),
+  decryptionKeyEnv: S.optionalKey(envName),
+  decryptionKeyFile: S.optionalKey(text),
   spEntityId: S.optionalKey(text),
   acsUrl: S.optionalKey(address),
   audience: S.optionalKey(text),

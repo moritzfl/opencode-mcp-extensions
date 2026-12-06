@@ -30,7 +30,8 @@ refresh token is the durable session handle.
 needs `idpTokenEndpoint`, `idpClientId` and optionally `idpSecretEnv`.
 
 `wantAssertionsSigned` defaults to `true`. Setting it to `false` requires `wantAuthnResponseSigned: true`.
-`validateInResponseTo` defaults to `always`; relax it only when the IdP cannot preserve the AuthnRequest ID.
+`validateInResponseTo` defaults to `always`; relax it only when the IdP cannot preserve the AuthnRequest ID. Encrypted
+assertions use the SP private key from `decryptionKeyFile` or `decryptionKeyEnv`.
 
 ## Verification
 
