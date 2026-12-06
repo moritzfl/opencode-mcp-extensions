@@ -83,6 +83,22 @@ test(
       answer: { notify: false },
     })
 
+    await page.goto(`${url}/?panel=apps`)
+    const fixtureButton = page.getByRole("button", { name: "Fixture App" })
+    await fixtureButton.waitFor()
+    await fixtureButton.click()
+    const panelSandbox = page.frameLocator("iframe")
+    await panelSandbox.frameLocator("iframe").getByText("detail OK", { exact: true }).waitFor({ timeout: 10000 })
+
+    await page.goto(`${url}/?panel=tasks`)
+    await page.getByText("review: report", { exact: true }).waitFor()
+    await page.getByRole("button", { name: "Request cancellation" }).click()
+    await page.locator("body[data-task-cancel]").waitFor()
+    assert.deepEqual(JSON.parse((await page.locator("body[data-task-cancel]").getAttribute("data-task-cancel"))!), {
+      sessionID: "ses_view",
+      handle: "task-fixture",
+    })
+
     await page.goto(`${url}/?disable=apps`)
     await question.waitFor({ state: "attached" })
     assert.equal(await page.locator("iframe").count(), 0)

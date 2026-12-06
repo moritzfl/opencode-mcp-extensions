@@ -11,10 +11,13 @@ export async function mount() {
   const exports: { default?: { setup(ctx: unknown): void; i18n?: { en: Record<string, string> } } } = {}
   const CodeBlock = Symbol("code-block")
   const Style = Symbol("style")
+  const Command = Symbol("command")
+  const MenuItem = Symbol("menu-item")
+  const Panel = Symbol("panel")
   const modules: Record<string, unknown> = {
     "solid-js": solid,
     "solid-js/web": web,
-    "@opencode/plugin/gui": { CodeBlock, Style, Plugin: { define: (v: unknown) => v } },
+    "@opencode/plugin/gui": { CodeBlock, Style, Command, MenuItem, Panel, Plugin: { define: (v: unknown) => v } },
   }
   new Function("exports", "require", code)(exports, (name: string) => {
     if (!(name in modules)) throw new Error(name)
@@ -46,6 +49,21 @@ export async function mount() {
       document.body.dataset.taskReply = JSON.stringify(input)
       return {}
     },
+    list: async () => ({
+      tasks: [
+        {
+          handle: "task-fixture",
+          server: "review",
+          tool: "report",
+          status: "input_required",
+          forms: 1,
+        },
+      ],
+    }),
+    cancel: async (input: unknown) => {
+      document.body.dataset.taskCancel = JSON.stringify(input)
+      return {}
+    },
     events: { on: () => () => {} },
   }
   const appRpc = {
@@ -57,6 +75,10 @@ export async function mount() {
     }),
     call: async ({ name }: { name: string }) => ({ content: [{ type: "text", text: `${name} OK` }] }),
     tools: async () => ({ tools: [] }),
+    views: async () => ({
+      views: [{ handle: "01234567-aaaa-4444-8888-000000000000", title: "Fixture App", createdAt: 1 }],
+    }),
+    events: { on: () => () => {} },
   }
   const session = {
     id: "ses_view",
@@ -75,7 +97,9 @@ export async function mount() {
     },
   }
   const props = { language: "mcp-app", code: "01234567-aaaa-4444-8888-000000000000", session }
-  const disabled = new URLSearchParams(location.search).get("disable")
+  const params = new URLSearchParams(location.search)
+  const disabled = params.get("disable")
+  let panel: ((p: unknown) => JSX.Element) | undefined
   const plugin = exports.default!
   solid.createRoot(() =>
     plugin.setup({
@@ -83,11 +107,20 @@ export async function mount() {
       signal: new AbortController().signal,
       sessions: { current: () => session },
       t: (key: string) => plugin.i18n?.en[key] ?? key,
-      add: (token: symbol, block: { render(p: typeof props): JSX.Element }) => {
-        if (token === CodeBlock) web.render(() => block.render(props), document.body)
+      add: (token: symbol, block: unknown) => {
+        const value = block as { id?: string; render: (p: never) => JSX.Element }
+        if (token === CodeBlock && !params.get("panel")) web.render(() => value.render(props as never), document.body)
         if (token === Style) document.body.dataset.taskStyle = "true"
+        if (token === Panel && value.id === (params.get("panel") ?? "apps"))
+          panel = value.render as (p: unknown) => JSX.Element
       },
     }),
   )
+  const panelID = params.get("panel")
+  if (panelID && panel)
+    web.render(
+      () => panel!({ tab: { id: panelID, title: panelID === "apps" ? "MCP Apps" : "MCP Tasks" }, session, screen: {} }),
+      document.body,
+    )
 }
 void mount()
