@@ -43,6 +43,10 @@ export const login = S.Struct({
   issuer: address,
   scope: S.optionalKey(S.String),
   redirectUri: S.optionalKey(address),
+  acrValues: S.optionalKey(S.String),
+  loginHint: S.optionalKey(S.String),
+  prompt: S.optionalKey(S.Literals(["none", "login", "consent", "select_account"])),
+  maxAge: S.optionalKey(S.Int.check(S.isGreaterThanOrEqualTo(0))),
 }).check(
   S.makeFilter((v) => {
     if (!v.redirectUri) return true

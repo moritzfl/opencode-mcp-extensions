@@ -368,6 +368,10 @@ export function interactiveIdentity(config: Enterprise, options: LoginOptions = 
         state,
       })
       authorizationUrl.searchParams.set("nonce", nonce)
+      if (loginConfig.acrValues) authorizationUrl.searchParams.set("acr_values", loginConfig.acrValues)
+      if (loginConfig.loginHint) authorizationUrl.searchParams.set("login_hint", loginConfig.loginHint)
+      if (loginConfig.prompt) authorizationUrl.searchParams.set("prompt", loginConfig.prompt)
+      if (loginConfig.maxAge !== undefined) authorizationUrl.searchParams.set("max_age", String(loginConfig.maxAge))
       console.error(`Open this URL to sign in to ${issuer.href}:\n${authorizationUrl.href}`)
       await open(authorizationUrl)
       const result = await callback.wait()

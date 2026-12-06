@@ -49,6 +49,10 @@ test("interactive OIDC login caches the ID token and refreshes it", async (t) =>
       assert.equal(url.searchParams.get("client_id"), "sso-client")
       assert.equal(url.searchParams.get("code_challenge_method"), "S256")
       assert.equal(url.searchParams.get("scope"), "openid offline_access")
+      assert.equal(url.searchParams.get("acr_values"), "urn:example:mfa")
+      assert.equal(url.searchParams.get("login_hint"), "user@example.com")
+      assert.equal(url.searchParams.get("prompt"), "select_account")
+      assert.equal(url.searchParams.get("max_age"), "300")
       nonce = url.searchParams.get("nonce")!
       assert.ok(nonce)
       const redirect = new URL(url.searchParams.get("redirect_uri")!)
@@ -106,7 +110,14 @@ test("interactive OIDC login caches the ID token and refreshes it", async (t) =>
     idpTokenEndpoint: `${idp}/token`,
     idpClientId: "sso-client",
     idpSecretEnv: "TEST_IDP_SECRET",
-    idpLogin: { issuer: idp, scope: "openid offline_access" },
+    idpLogin: {
+      issuer: idp,
+      scope: "openid offline_access",
+      acrValues: "urn:example:mfa",
+      loginHint: "user@example.com",
+      prompt: "select_account",
+      maxAge: 300,
+    },
   }
   const identity = interactiveIdentity(config, {
     cacheFile,
