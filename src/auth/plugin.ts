@@ -5,7 +5,7 @@ import { registerProbe } from "../shared/diagnostics.ts"
 import { address, auth, serverName, strict, type Auth } from "../shared/config.ts"
 import { probeAuth } from "./diagnostic.ts"
 import { samlLogin } from "./saml.ts"
-import { forgetIdentity, interactiveIdentity } from "./sso.ts"
+import { forgetIdentity, interactiveIdentity, tokenCache } from "./sso.ts"
 
 export function authPlugin(type: Auth["type"]) {
   const entry = S.Struct({
@@ -53,8 +53,17 @@ export function authPlugin(type: Auth["type"]) {
             execute: async ({ sessionID, prompt }) => {
               const { name, auth } = select(prompt.text)
               await ctx.permission.assert({ sessionID, action: "mcp_sso_login", resources: [name] })
-              if (auth.idpLogin?.mode === "saml") await samlLogin(auth)
-              else await interactiveIdentity(auth)()
+              if (auth.idpLogin?.mode === "saml") {
+                const refresh = await samlLogin(auth)
+                await tokenCache(auth).write(
+                  {},
+                  {
+                    access_token: refresh,
+                    token_type: "N_A",
+                    refresh_token: refresh,
+                  },
+                )
+              } else await interactiveIdentity(auth)()
               await ctx.session.synthetic({
                 sessionID,
                 text: `Signed in to ${name} with ${auth.idpLogin!.issuer}.`,
