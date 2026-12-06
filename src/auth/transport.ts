@@ -15,12 +15,20 @@ export const authExtensions = {
   "enterprise-auth": "io.modelcontextprotocol/enterprise-managed-authorization",
 }
 
-function staticIdentity(config: Enterprise) {
-  return async () => {
+type Identity = (() => Promise<string>) & { clientId(): Promise<string>; clientSecret(): Promise<string | undefined> }
+
+function staticIdentity(config: Enterprise): Identity {
+  const identity = (async () => {
     const idToken = config.idTokenFile ? (await readFile(config.idTokenFile, "utf8")).trim() : env(config.idTokenEnv!)
     if (!idToken) throw new Error("No enterprise SSO identity assertion available.")
     return idToken
+  }) as Identity
+  identity.clientId = async () => {
+    if (!config.idpClientId) throw new Error("Missing idpClientId.")
+    return config.idpClientId
   }
+  identity.clientSecret = async () => (config.idpSecretEnv ? env(config.idpSecretEnv) : undefined)
+  return identity
 }
 
 function provider(config: Auth, fetchFn: FetchLike, options: { allowInteractive?: boolean }) {
@@ -36,13 +44,15 @@ function provider(config: Auth, fetchFn: FetchLike, options: { allowInteractive?
         if (new URL(authorizationServerUrl).href !== new URL(config.issuer).href)
           throw new Error("Unexpected MCP authorization server.")
         const idToken = await identity()
+        const idpClientId = await identity.clientId()
+        const idpClientSecret = await identity.clientSecret()
         const grant = await requestJwtAuthorizationGrant({
           tokenEndpoint: config.idpTokenEndpoint,
           idToken,
           audience: config.issuer,
           resource: resourceUrl,
-          clientId: config.idpClientId,
-          clientSecret: config.idpSecretEnv ? env(config.idpSecretEnv) : undefined,
+          clientId: idpClientId,
+          clientSecret: idpClientSecret,
           scope: config.scope ?? scope,
           fetchFn,
         })

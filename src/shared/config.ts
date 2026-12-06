@@ -65,18 +65,32 @@ export const enterprise = S.Struct({
   ...common,
   secretEnv: envName,
   idpTokenEndpoint: address,
-  idpClientId: text,
+  idpClientId: S.optionalKey(text),
   idpSecretEnv: S.optionalKey(envName),
   idTokenFile: S.optionalKey(text),
   idTokenEnv: S.optionalKey(envName),
   idpLogin: S.optionalKey(login),
-}).check(
-  S.makeFilter(
-    (v) =>
-      Number(Boolean(v.idTokenFile)) + Number(Boolean(v.idTokenEnv)) + Number(Boolean(v.idpLogin)) === 1 ||
-      "Set exactly one of idTokenFile, idTokenEnv or idpLogin.",
-  ),
-)
+})
+  .check(
+    S.makeFilter(
+      (v) =>
+        Number(Boolean(v.idTokenFile)) + Number(Boolean(v.idTokenEnv)) + Number(Boolean(v.idpLogin)) === 1 ||
+        "Set exactly one of idTokenFile, idTokenEnv or idpLogin.",
+    ),
+  )
+  .check(
+    S.makeFilter(
+      (v) =>
+        Boolean(v.idpClientId) ||
+        Boolean(v.idpLogin) ||
+        "Set idpClientId, or use idpLogin to register the client dynamically.",
+    ),
+  )
+  .check(
+    S.makeFilter(
+      (v) => v.idpLogin?.mode !== "device" || Boolean(v.idpClientId) || "Device login requires idpClientId.",
+    ),
+  )
 export const auth = S.Union([credentials, enterprise])
 export const remote = S.Struct({
   url: address,

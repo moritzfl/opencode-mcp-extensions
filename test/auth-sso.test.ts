@@ -158,6 +158,102 @@ test("interactive OIDC login caches the ID token and refreshes it", async (t) =>
   assert.deepEqual(grants, ["authorization_code", "refresh_token"])
 })
 
+test("interactive OIDC dynamically registers a client when idpClientId is omitted", async (t) => {
+  const cacheDirectory = await mkdtemp(join(tmpdir(), "opencode-mcp-sso-dcr-"))
+  t.after(() => rm(cacheDirectory, { recursive: true, force: true }))
+  const cacheFile = join(cacheDirectory, "identity.json")
+  let idp = ""
+  let registrations = 0
+  let grants = 0
+  let nonce = ""
+  const server = await http(t, async (req, res) => {
+    if (req.method === "GET" && req.url === "/.well-known/openid-configuration")
+      return json(res, {
+        issuer: idp,
+        authorization_endpoint: `${idp}/authorize`,
+        token_endpoint: `${idp}/token`,
+        registration_endpoint: `${idp}/register`,
+        jwks_uri: `${idp}/jwks`,
+        response_types_supported: ["code"],
+        subject_types_supported: ["public"],
+        id_token_signing_alg_values_supported: ["none"],
+        code_challenge_methods_supported: ["S256"],
+        token_endpoint_auth_methods_supported: ["none"],
+        scopes_supported: ["openid"],
+      })
+    if (req.method === "POST" && req.url === "/register") {
+      const metadata = JSON.parse(await body(req)) as { redirect_uris?: string[] }
+      assert.equal(metadata.redirect_uris?.length, 1)
+      assert.match(metadata.redirect_uris[0], /^http:\/\/127\.0\.0\.1:\d+\/callback$/)
+      registrations += 1
+      return json(res, {
+        client_id: "dynamic-client",
+        redirect_uris: metadata.redirect_uris,
+        token_endpoint_auth_method: "none",
+      })
+    }
+    if (req.method === "GET" && req.url?.startsWith("/authorize")) {
+      const url = new URL(req.url, idp)
+      assert.equal(url.searchParams.get("client_id"), "dynamic-client")
+      nonce = url.searchParams.get("nonce")!
+      const redirect = new URL(url.searchParams.get("redirect_uri")!)
+      redirect.searchParams.set("code", "dynamic-code")
+      redirect.searchParams.set("state", url.searchParams.get("state")!)
+      redirect.searchParams.set("iss", idp)
+      res.writeHead(302, { location: redirect.href }).end()
+      return
+    }
+    if (req.method === "POST" && req.url === "/token") {
+      const form = new URLSearchParams(await body(req))
+      assert.equal(form.get("grant_type"), "authorization_code")
+      assert.equal(form.get("client_id"), "dynamic-client")
+      grants += 1
+      return json(res, {
+        access_token: "[REDACTED:env-secret:9db0cff09018]",
+        token_type: "Bearer",
+        id_token: jwt({
+          iss: idp,
+          aud: "dynamic-client",
+          exp: Math.floor(Date.now() / 1000) + 3600,
+          nonce,
+        }),
+      })
+    }
+    json(res, {}, 404)
+  })
+  idp = server
+
+  const config: Enterprise = {
+    type: "enterprise-auth",
+    issuer: "https://resource.example.com",
+    clientId: "resource-client",
+    secretEnv: "UNUSED_RESOURCE_SECRET",
+    idpTokenEndpoint: `${idp}/token`,
+    idpLogin: { issuer: idp, scope: "openid", cache: "file" },
+  }
+  const identity = interactiveIdentity(config, {
+    cacheFile,
+    open: async (url) => {
+      assert.equal((await fetch(url)).status, 200)
+    },
+  })
+  const token = await identity()
+  assert.ok(token)
+  assert.equal(registrations, 1)
+  assert.equal(grants, 1)
+  assert.equal(await identity.clientId(), "dynamic-client")
+  assert.equal(await identity.clientSecret(), undefined)
+
+  const second = interactiveIdentity(config, {
+    cacheFile,
+    open: async () => assert.fail("cached identity should not open the browser"),
+  })
+  assert.equal(await second(), token)
+  assert.equal(await second.clientId(), "dynamic-client")
+  assert.equal(registrations, 1)
+  assert.equal(grants, 1)
+})
+
 test("interactive OIDC cache is encrypted with a key store", async (t) => {
   const cacheDirectory = await mkdtemp(join(tmpdir(), "opencode-mcp-sso-keychain-"))
   t.after(() => rm(cacheDirectory, { recursive: true, force: true }))
