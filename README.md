@@ -28,7 +28,7 @@ Configured auth helpers and Events relays need Node.js 22.12 or newer on the Ope
 | -------------------- | -------------------------------------------------------------------------------------------------------- |
 | `server-cards`       | Fetch Server Cards or AI Catalogs and register explicitly selected Streamable HTTP endpoints.            |
 | `client-credentials` | Remote MCP servers authenticated with the OAuth machine grant, using a client secret or private-key JWT. |
-| `enterprise-auth`    | Use an existing enterprise OIDC sign-in: ID token → ID-JAG → MCP access token.                           |
+| `enterprise-auth`    | Use an existing enterprise OIDC or SAML sign-in: identity assertion → ID-JAG → MCP access token.         |
 | `tasks`              | Run remote `2026-07-28` MCP Tasks, answer in Desktop, and recover handles after a restart.               |
 | `apps`               | Run MCP App tools and render their views inline in Desktop replies.                                      |
 | `events`             | Let native OpenCode event automations consume poll-only and webhook-only event types.                    |
