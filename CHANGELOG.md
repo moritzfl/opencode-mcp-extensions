@@ -20,8 +20,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   require the keychain or keep the legacy file; Linux prefers Secret Service and KeePassXC can supply it.
 - Reopen recent App views from the **MCP Apps** side panel even when the assistant omits the `mcp-app` fence.
 - Show running tasks in the **MCP Tasks** side panel with question focus and cooperative cancellation state.
-- Report upstream event types and delivery modes from `/mcp-status probe`.
+- Report upstream event types and delivery modes from `/mcp-status probe`, including webhook verification and the last
+  delivered event.
 - Fall back to the OS keychain for absent `secretEnv`, `privateKeyEnv`, `idpSecretEnv` and `headersFromEnv` values.
+- Register the enterprise IdP client dynamically when `idpClientId` is omitted and the IdP supports dynamic
+  registration.
 
 ### Fixed
 

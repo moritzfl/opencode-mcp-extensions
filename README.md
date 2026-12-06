@@ -176,7 +176,8 @@ account hint. Set `"mode": "device"` for headless or SSH hosts; the plugin print
 polls the token endpoint. The SSO cache uses an OS keychain key with an encrypted cache file by default; set
 `idpLogin.cache` to `keychain` to require it, or `file` for the legacy plaintext file. On Linux, Secret Service can be
 provided by KeePassXC. A direct SAML login is not implemented: use an OIDC broker (for example Keycloak or an enterprise
-sign-in service) in front of a SAML-only IdP, or keep using your SSO login agent. See
+sign-in service) in front of a SAML-only IdP, or keep using your SSO login agent. Omit `idpClientId` to use dynamic
+client registration when the IdP publishes a registration endpoint; dynamic registration requires browser mode. See
 [the direct SAML decision gate](docs/direct-saml.md) before planning a native SAML SP, and
 [the keychain research](docs/keychain.md) for the KeePass and platform details.
 
@@ -272,7 +273,7 @@ Under `options.events`, give the adapter its own native MCP server name and use 
 automation trigger. Its `events/list` offers the supported upstream types as push; existing automations handle delivery,
 cursor persistence and resumption. The adapter registers no event-triggered action on installation. Use the upstream
 server directly for push-only event types. `/mcp-status probe` connects to each upstream and reports its event types and
-delivery modes.
+delivery modes; relay status also shows webhook verification and the last delivered event.
 
 ```jsonc
 {
