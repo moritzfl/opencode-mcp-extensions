@@ -6,7 +6,7 @@ import { once } from "node:events"
 import { fromJsonSchema, type Client } from "@modelcontextprotocol/client"
 import { receiver } from "../src/events/webhook.ts"
 import { eventList } from "../src/events/protocol.ts"
-import { discovery, distFile, http, mcp, prefix, stdio, until } from "./helpers.ts"
+import { discovery, distFile, http, mcp, prefix, stdio, until, context } from "./helpers.ts"
 
 const capabilities = { extensions: { [prefix + "events"]: {} } }
 function subscribe(client: Client, name: string) {
@@ -51,6 +51,28 @@ function signed(data: unknown, secret: Buffer, id = "sub-1") {
     },
   }
 }
+
+test("status probe lists upstream event types", async (t) => {
+  const url = await http(t, (req, res) =>
+    mcp(req, res, (method) => {
+      if (method === "server/discover") return discovery(capabilities.extensions)
+      if (method === "events/list")
+        return {
+          events: [
+            { name: "build", delivery: ["poll"], inputSchema: { type: "object" }, payloadSchema: { type: "object" } },
+          ],
+        }
+    }),
+  )
+  const ctx = context({ events: { servers: { events: { upstream: { url } } } } })
+  t.after(await ctx.load())
+  const status = JSON.parse(await ctx.run("mcp_extensions_status", { probe: true })) as {
+    checks: { extension: string; stage: string; status: string; message: string }[]
+  }
+  const check = status.checks.find((item) => item.extension === "mcp-events" && item.stage === "events")
+  assert.equal(check?.status, "ok")
+  assert.match(check?.message ?? "", /1 event types \(poll\)/)
+})
 
 test("poll relay advances the cursor only after the last event of a batch", async (t) => {
   const positions: (string | null)[] = []
