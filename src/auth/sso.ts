@@ -19,6 +19,8 @@ import {
   type OAuthTokens,
 } from "@modelcontextprotocol/client"
 import { endpoint, env, type Enterprise, type Login } from "../shared/config.ts"
+import { decryptCache, encryptCache, newCacheKey, type EncryptedCache } from "./cache.ts"
+import { keychainStore, type KeyStore } from "./keychain.ts"
 
 const LOGIN_TIMEOUT_MS = 5 * 60_000
 const EXPIRY_SKEW_SECONDS = 60
@@ -34,6 +36,8 @@ export interface LoginOptions {
   open?: OpenBrowser
   /** Test hook. The default is a user cache file keyed by issuer and client. */
   cacheFile?: string
+  /** Test hook. The default uses the OS keychain. */
+  keyStore?: KeyStore
   timeoutMs?: number
   /** Refuse to start a browser flow when no cached identity is available. */
   allowLogin?: boolean
@@ -45,14 +49,17 @@ function scopes(login: Login) {
   return [...values].join(" ")
 }
 
+function cacheId(login: Login, clientId: string) {
+  return createHash("sha256").update(`${login.issuer}\0${clientId}`).digest("hex").slice(0, 32)
+}
+
 function cacheFile(login: Login, clientId: string) {
   const directory =
     process.env.XDG_CACHE_HOME ??
     (process.platform === "win32"
       ? (process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"))
       : join(homedir(), ".cache"))
-  const key = createHash("sha256").update(`${login.issuer}\0${clientId}`).digest("hex").slice(0, 32)
-  return join(directory, "opencode-mcp-extensions", `sso-${key}.json`)
+  return join(directory, "opencode-mcp-extensions", `sso-${cacheId(login, clientId)}.json`)
 }
 
 function openBrowser(url: URL) {
@@ -200,31 +207,54 @@ export type CachedIdentity = {
   state: "missing" | "refreshable" | "expired" | "valid" | "invalid"
   refreshable: boolean
   expiresAt?: string
+  storage: "keychain" | "file"
 }
 
 export async function cachedIdentity(config: Enterprise, options: LoginOptions = {}): Promise<CachedIdentity> {
-  if (!config.idpLogin) return { state: "missing", refreshable: false }
+  if (!config.idpLogin) return { state: "missing", refreshable: false, storage: "file" }
   const cache = new TokenCache(config.idpLogin, config.idpClientId)
+  const storage = await cache.storage(options)
   const tokens = (await cache.read(options))?.tokens
   const refreshable = Boolean(tokens?.refresh_token)
-  if (!tokens?.id_token) return { state: refreshable ? "refreshable" : "missing", refreshable }
+  if (!tokens?.id_token) return { state: refreshable ? "refreshable" : "missing", refreshable, storage }
   try {
     const claims = decodeClaims(tokens.id_token)
-    if (typeof claims.exp !== "number") return { state: "invalid", refreshable }
+    if (typeof claims.exp !== "number") return { state: "invalid", refreshable, storage }
     const expiresAt = new Date(claims.exp * 1000).toISOString()
     return {
       state: claims.exp > Date.now() / 1000 + EXPIRY_SKEW_SECONDS ? "valid" : "expired",
       refreshable,
+      storage,
       expiresAt,
     }
   } catch {
-    return { state: "invalid", refreshable }
+    return { state: "invalid", refreshable, storage }
   }
 }
 
 export async function forgetIdentity(config: Enterprise, options: LoginOptions = {}) {
   if (!config.idpLogin) return false
   return new TokenCache(config.idpLogin, config.idpClientId).remove(options)
+}
+
+async function readJson<T>(file: string): Promise<T | undefined> {
+  let text: string
+  try {
+    text = await readFile(file, "utf8")
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return
+    throw error
+  }
+  return JSON.parse(text) as T
+}
+
+async function exists(file: string) {
+  try {
+    await access(file)
+    return true
+  } catch {
+    return false
+  }
 }
 
 class TokenCache {
@@ -238,41 +268,101 @@ class TokenCache {
 
   private paths(options: LoginOptions) {
     const file = options.cacheFile ?? cacheFile(this.login, this.clientId)
-    return { file, lock: `${file}.lock` }
+    return { file, encrypted: `${file}.enc`, lock: `${file}.lock` }
+  }
+
+  private mode(options: LoginOptions) {
+    if (options.cacheFile && options.keyStore === undefined) return "file"
+    return this.login.cache ?? "auto"
+  }
+
+  private store(options: LoginOptions) {
+    return options.keyStore ?? keychainStore(`sso-key:${cacheId(this.login, this.clientId)}`)
+  }
+
+  private aad() {
+    return `opencode-mcp-extensions:sso:v1:${this.login.issuer}:${this.clientId}`
+  }
+
+  private validate(value: Cache | undefined) {
+    if (!value || value.version !== 1 || value.issuer !== this.login.issuer || value.clientId !== this.clientId) return
+    return value
+  }
+
+  async storage(options: LoginOptions): Promise<"keychain" | "file"> {
+    if (this.mode(options) === "file") return "file"
+    if (await exists(this.paths(options).encrypted)) return "keychain"
+    return this.store(options) ? "keychain" : "file"
   }
 
   async read(options: LoginOptions): Promise<Cache | undefined> {
-    const { file } = this.paths(options)
-    try {
-      const value = JSON.parse(await readFile(file, "utf8")) as Cache
-      if (value.version !== 1 || value.issuer !== this.login.issuer || value.clientId !== this.clientId) return
-      return value
-    } catch {
-      return
+    const { file, encrypted } = this.paths(options)
+    const protectedValue = this.mode(options) === "file" ? undefined : await readJson<EncryptedCache>(encrypted)
+    if (protectedValue) {
+      const store = this.store(options)
+      if (!store) throw new Error("The SSO cache is encrypted but no OS keychain is available.")
+      const key = await store.get()
+      if (!key) throw new Error("The SSO cache key is missing from the OS keychain.")
+      try {
+        return this.validate(JSON.parse(decryptCache(protectedValue, key, this.aad())) as Cache)
+      } catch {
+        throw new Error("Could not decrypt the SSO cache.")
+      }
     }
+
+    const value = this.validate(await readJson<Cache>(file))
+    if (!value) return
+    if (this.mode(options) !== "file") {
+      try {
+        if ((await this.write(options, value.tokens)) === "keychain") await rm(file, { force: true })
+      } catch (error) {
+        if (this.mode(options) === "keychain") throw error
+      }
+    }
+    return value
   }
 
-  async write(options: LoginOptions, tokens: StoredTokens | undefined) {
-    const { file } = this.paths(options)
+  async write(options: LoginOptions, tokens: StoredTokens | undefined): Promise<"keychain" | "file"> {
+    const { file, encrypted } = this.paths(options)
+    const value = JSON.stringify({ version: 1, issuer: this.login.issuer, clientId: this.clientId, tokens }, null, 2)
+    if (this.mode(options) === "file") {
+      await this.atomic(file, value, 0o600)
+      return "file"
+    }
+    const store = this.store(options)
+    if (!store) {
+      if (this.mode(options) === "keychain")
+        throw new Error("No persistent OS keychain is available. Set idpLogin.cache to file or enable Secret Service.")
+      await this.atomic(file, value, 0o600)
+      return "file"
+    }
+    let key = await store.get()
+    if (!key) {
+      key = newCacheKey()
+      await store.set(key)
+    }
+    await this.atomic(encrypted, JSON.stringify(encryptCache(value, key, this.aad())), 0o600)
+    await rm(file, { force: true })
+    return "keychain"
+  }
+
+  private async atomic(file: string, value: string, mode: number) {
     await mkdir(dirname(file), { recursive: true, mode: 0o700 })
     const temporary = `${file}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`
-    await writeFile(
-      temporary,
-      JSON.stringify({ version: 1, issuer: this.login.issuer, clientId: this.clientId, tokens }, null, 2),
-      { mode: 0o600 },
-    )
+    await writeFile(temporary, value, { mode })
     await rename(temporary, file)
   }
 
   async remove(options: LoginOptions) {
-    const { file } = this.paths(options)
-    try {
-      await access(file)
-      await rm(file)
-      return true
-    } catch {
-      return false
-    }
+    const { file, encrypted } = this.paths(options)
+    const removed = (await exists(file)) || (await exists(encrypted))
+    await rm(file, { force: true })
+    await rm(encrypted, { force: true })
+    if (this.mode(options) !== "file")
+      await this.store(options)
+        ?.remove()
+        .catch(() => {})
+    return removed
   }
 
   async exclusiveToken(options: LoginOptions, run: () => Promise<string>): Promise<string> {

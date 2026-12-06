@@ -16,6 +16,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Start an enterprise SSO sign-in with `/mcp-sso-login` and remove the cached identity with `/mcp-sso-logout`.
 - Pass `acrValues`, `loginHint`, `prompt` and `maxAge` to the enterprise OIDC authorization request.
 - Support the OIDC device authorization flow for headless and SSH hosts with `idpLogin.mode: "device"`.
+- Protect the enterprise SSO cache with a key in the OS keychain and AES-256-GCM encryption. `idpLogin.cache` can
+  require the keychain or keep the legacy file; Linux prefers Secret Service and KeePassXC can supply it.
 
 ### Fixed
 

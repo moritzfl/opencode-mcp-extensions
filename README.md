@@ -171,9 +171,12 @@ permissions; later connections refresh silently. The scope must include `openid`
 tokens. This signs in an existing IdP account; it does not create IdP accounts or register the IdP client. Use
 `acrValues`, `loginHint`, `prompt` and `maxAge` in `idpLogin` when the IdP needs a specific authentication context or
 account hint. Set `"mode": "device"` for headless or SSH hosts; the plugin prints the verification URL and code and
-polls the token endpoint. A direct SAML login is not implemented: use an OIDC broker (for example Keycloak or an
-enterprise sign-in service) in front of a SAML-only IdP, or keep using your SSO login agent. See
-[the direct SAML decision gate](docs/direct-saml.md) before planning a native SAML SP.
+polls the token endpoint. The SSO cache uses an OS keychain key with an encrypted cache file by default; set
+`idpLogin.cache` to `keychain` to require it, or `file` for the legacy plaintext file. On Linux, Secret Service can be
+provided by KeePassXC. A direct SAML login is not implemented: use an OIDC broker (for example Keycloak or an enterprise
+sign-in service) in front of a SAML-only IdP, or keep using your SSO login agent. See
+[the direct SAML decision gate](docs/direct-saml.md) before planning a native SAML SP, and
+[the keychain research](docs/keychain.md) for the KeePass and platform details.
 
 Use `/mcp-sso-login [server]` to start the browser sign-in before opening a session, `/mcp-sso-logout [server]` to
 remove the cached identity, and `/mcp-status probe` to check the connection. The server name can be omitted when only
@@ -299,7 +302,8 @@ other configured mode is used when only that one is available.
 
 `bun run test` builds the plugin and tests against mocked MCP, authorization, and webhook endpoints on loopback. Set
 `TEST_OPENCODE` to an OpenCode binary matching the SDK version in [`package.json`](package.json) to also test on a clean
-host. Set `TEST_CHROMIUM` to a Chrome or Chromium executable to test the compiled Desktop bundle in a browser.
+host. Set `TEST_CHROMIUM` to a Chrome or Chromium executable to test the compiled Desktop bundle in a browser. Set
+`TEST_KEYCHAIN=1` to run the native OS keychain probe; CI does this on macOS and Windows.
 
 ```sh
 bun run typecheck

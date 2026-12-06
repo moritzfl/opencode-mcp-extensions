@@ -61,24 +61,34 @@ export async function probeAuth(
         )
       }
     } else {
-      const identity = await cachedIdentity(definition.auth)
-      if (identity.state === "valid")
-        checks.push(
-          check(
-            extension,
-            server,
-            "identity",
-            "ok",
-            `SSO cache is valid${identity.expiresAt ? ` until ${identity.expiresAt}` : ""}.`,
-          ),
-        )
-      else if (identity.state === "expired" && identity.refreshable)
-        checks.push(check(extension, server, "identity", "warn", "SSO cache is expired; it will refresh on use."))
-      else if (identity.state === "refreshable")
-        checks.push(check(extension, server, "identity", "warn", "SSO cache needs a token refresh before use."))
-      else {
+      try {
+        const identity = await cachedIdentity(definition.auth)
+        const storage = identity.storage === "keychain" ? "OS keychain" : "file"
+        if (identity.state === "valid")
+          checks.push(
+            check(
+              extension,
+              server,
+              "identity",
+              "ok",
+              `SSO ${storage} cache is valid${identity.expiresAt ? ` until ${identity.expiresAt}` : ""}.`,
+            ),
+          )
+        else if (identity.state === "expired" && identity.refreshable)
+          checks.push(
+            check(extension, server, "identity", "warn", `SSO ${storage} cache is expired; it will refresh on use.`),
+          )
+        else if (identity.state === "refreshable")
+          checks.push(
+            check(extension, server, "identity", "warn", `SSO ${storage} cache needs a token refresh before use.`),
+          )
+        else {
+          ready = false
+          checks.push(check(extension, server, "identity", "error", "SSO sign-in required."))
+        }
+      } catch (error) {
         ready = false
-        checks.push(check(extension, server, "identity", "error", "SSO sign-in required."))
+        checks.push(check(extension, server, "identity", "error", `SSO cache unavailable: ${message(error)}`))
       }
     }
   } else if (!definition.auth) {

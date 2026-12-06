@@ -22,6 +22,7 @@ const server = await build({
   target: "node22",
   format: "esm",
   bundle: true,
+  external: ["@napi-rs/keyring"],
   metafile: true,
   banner: {
     js: 'import { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);',

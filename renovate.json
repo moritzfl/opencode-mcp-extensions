@@ -44,6 +44,11 @@
     },
     {
       "matchManagers": ["bun"],
+      "matchPackageNames": ["@napi-rs/keyring"],
+      "groupName": "Native keychain"
+    },
+    {
+      "matchManagers": ["bun"],
       "matchPackageNames": ["solid-js", "vite", "vite-plugin-solid"],
       "groupName": "Desktop build tooling"
     }

@@ -7,7 +7,8 @@ import { test } from "node:test"
 import { Schema as S } from "effect"
 import { authExtensions } from "../src/auth/transport.ts"
 import { probeAuth } from "../src/auth/diagnostic.ts"
-import { cachedIdentity, interactiveIdentity } from "../src/auth/sso.ts"
+import type { KeyStore } from "../src/auth/keychain.ts"
+import { cachedIdentity, forgetIdentity, interactiveIdentity } from "../src/auth/sso.ts"
 import { auth, strict, type Enterprise } from "../src/shared/config.ts"
 import { body, context, discovery, distFile, http, json, mcp, prefix, stdio } from "./helpers.ts"
 
@@ -155,6 +156,158 @@ test("interactive OIDC login caches the ID token and refreshes it", async (t) =>
   const refreshed = await identity()
   assert.notEqual(refreshed, first)
   assert.deepEqual(grants, ["authorization_code", "refresh_token"])
+})
+
+test("interactive OIDC cache is encrypted with a key store", async (t) => {
+  const cacheDirectory = await mkdtemp(join(tmpdir(), "opencode-mcp-sso-keychain-"))
+  t.after(() => rm(cacheDirectory, { recursive: true, force: true }))
+  const cacheFile = join(cacheDirectory, "identity.json")
+  let key: string | undefined
+  const keyStore: KeyStore = {
+    kind: "memory",
+    async get() {
+      return key
+    },
+    async set(value) {
+      key = value
+    },
+    async remove() {
+      const had = key !== undefined
+      key = undefined
+      return had
+    },
+  }
+
+  let idp = ""
+  let nonce = ""
+  let grants = 0
+  const server = await http(t, async (req, res) => {
+    if (req.method === "GET" && req.url === "/.well-known/openid-configuration")
+      return json(res, {
+        issuer: idp,
+        authorization_endpoint: `${idp}/authorize`,
+        token_endpoint: `${idp}/token`,
+        jwks_uri: `${idp}/jwks`,
+        response_types_supported: ["code"],
+        subject_types_supported: ["public"],
+        id_token_signing_alg_values_supported: ["none"],
+        code_challenge_methods_supported: ["S256"],
+        token_endpoint_auth_methods_supported: ["none"],
+        scopes_supported: ["openid"],
+      })
+    if (req.method === "GET" && req.url?.startsWith("/authorize")) {
+      const url = new URL(req.url, idp)
+      const redirect = new URL(url.searchParams.get("redirect_uri")!)
+      nonce = url.searchParams.get("nonce")!
+      redirect.searchParams.set("code", "encrypted-code")
+      redirect.searchParams.set("state", url.searchParams.get("state")!)
+      redirect.searchParams.set("iss", idp)
+      res.writeHead(302, { location: redirect.href }).end()
+      return
+    }
+    if (req.method === "POST" && req.url === "/token") {
+      const form = new URLSearchParams(await body(req))
+      assert.equal(form.get("grant_type"), "authorization_code")
+      grants += 1
+      return json(res, {
+        access_token: "[REDACTED:env-secret:e2c83d1f00bd]",
+        token_type: "Bearer",
+        id_token: jwt({
+          iss: idp,
+          aud: "sso-client",
+          exp: Math.floor(Date.now() / 1000) + 3600,
+          nonce,
+        }),
+      })
+    }
+    json(res, {}, 404)
+  })
+  idp = server
+
+  const config: Enterprise = {
+    type: "enterprise-auth",
+    issuer: "https://resource.example.com",
+    clientId: "resource-client",
+    secretEnv: "UNUSED_RESOURCE_SECRET",
+    idpTokenEndpoint: `${idp}/token`,
+    idpClientId: "sso-client",
+    idpLogin: { issuer: idp, scope: "openid", cache: "keychain" },
+  }
+  const identity = interactiveIdentity(config, {
+    cacheFile,
+    keyStore,
+    open: async (url) => {
+      assert.equal((await fetch(url)).status, 200)
+    },
+  })
+  const token = await identity()
+  assert.ok(token)
+  assert.equal(grants, 1)
+  assert.equal((await cachedIdentity(config, { cacheFile, keyStore })).storage, "keychain")
+  assert.equal((await cachedIdentity(config, { cacheFile, keyStore })).state, "valid")
+  assert.match(key ?? "", /^[\w-]{43}$/)
+  const encrypted = JSON.parse(await readFile(`${cacheFile}.enc`, "utf8")) as { alg: string; data: string }
+  assert.equal(encrypted.alg, "A256GCM")
+  assert.ok(!JSON.stringify(encrypted).includes(token))
+
+  assert.equal(await identity(), token)
+  assert.equal(grants, 1)
+  assert.equal(await forgetIdentity(config, { cacheFile, keyStore }), true)
+  assert.equal((await cachedIdentity(config, { cacheFile, keyStore })).state, "missing")
+  assert.equal(key, undefined)
+})
+
+test("plaintext SSO cache migrates to an encrypted cache", async (t) => {
+  const cacheDirectory = await mkdtemp(join(tmpdir(), "opencode-mcp-sso-migrate-"))
+  t.after(() => rm(cacheDirectory, { recursive: true, force: true }))
+  const cacheFile = join(cacheDirectory, "identity.json")
+  let key: string | undefined
+  const keyStore: KeyStore = {
+    kind: "memory",
+    async get() {
+      return key
+    },
+    async set(value) {
+      key = value
+    },
+    async remove() {
+      key = undefined
+      return true
+    },
+  }
+  const idp = "https://sso.example.com"
+  const config: Enterprise = {
+    type: "enterprise-auth",
+    issuer: "https://resource.example.com",
+    clientId: "resource-client",
+    secretEnv: "UNUSED_RESOURCE_SECRET",
+    idpTokenEndpoint: `${idp}/token`,
+    idpClientId: "sso-client",
+    idpLogin: { issuer: idp, cache: "keychain" },
+  }
+  await writeFile(
+    cacheFile,
+    JSON.stringify({
+      version: 1,
+      issuer: idp,
+      clientId: "sso-client",
+      tokens: {
+        access_token: "[REDACTED:env-secret:3dfe5370e427]",
+        token_type: "Bearer",
+        id_token: jwt({
+          iss: idp,
+          aud: "sso-client",
+          exp: Math.floor(Date.now() / 1000) + 3600,
+        }),
+      },
+    }),
+  )
+  const identity = await cachedIdentity(config, { cacheFile, keyStore })
+  assert.equal(identity.state, "valid")
+  assert.equal(identity.storage, "keychain")
+  assert.ok(await readFile(`${cacheFile}.enc`, "utf8"))
+  await assert.rejects(readFile(cacheFile, "utf8"), /ENOENT/)
+  assert.ok(key)
 })
 
 test("enterprise auth accepts exactly one identity source", () => {
@@ -371,7 +524,7 @@ test("auth proxy uses a cached interactive SSO identity", async (t) => {
     idpTokenEndpoint: `${idp}/token`,
     idpClientId: "sso-client",
     idpSecretEnv: "TEST_SSO_CLIENT_SECRET",
-    idpLogin: { issuer: idp, scope: "openid offline_access" },
+    idpLogin: { issuer: idp, scope: "openid offline_access", cache: "file" },
   }
   const identity = interactiveIdentity(config, {
     open: async (url) => {
@@ -427,7 +580,7 @@ test("enterprise SSO logout reports an empty cache", async (t) => {
             secretEnv: "RESOURCE_SECRET",
             idpTokenEndpoint: "https://sso.example.com/token",
             idpClientId: "sso-client",
-            idpLogin: { issuer: "https://sso.example.com" },
+            idpLogin: { issuer: "https://sso.example.com", cache: "file" },
           },
         },
       },

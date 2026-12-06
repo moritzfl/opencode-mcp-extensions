@@ -30,6 +30,8 @@
     "dist/proxy.js",
     "dist/relay.js",
     "dist/THIRD-PARTY-NOTICES.txt",
+    "docs/direct-saml.md",
+    "docs/keychain.md",
     "docs/screenshots/*.png"
   ],
   "publishConfig": {
@@ -67,5 +69,8 @@
     "typescript": "7.0.2",
     "vite": "7.3.8",
     "vite-plugin-solid": "^2.11.10"
+  },
+  "dependencies": {
+    "@napi-rs/keyring": "2.1.2"
   }
 }
