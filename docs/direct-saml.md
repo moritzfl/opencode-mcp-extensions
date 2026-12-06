@@ -37,9 +37,9 @@ needs `idpTokenEndpoint`, `idpClientId` and optionally `idpSecretEnv`.
 Committed unit tests cover:
 
 - signed SAML login with a generated IdP response
-- assertion-to-refresh-token exchange
-- refresh-token-to-ID-JAG exchange
-- cached refresh-token reuse
+- assertion to refresh-token exchange
+- refresh token to ID-JAG exchange
+- cached refresh token reuse
 - configuration validation
 
 A local reproduction was also run against the `kristophjunge/test-saml-idp` Docker container (SimpleSAMLphp) with a
