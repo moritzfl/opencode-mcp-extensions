@@ -4,11 +4,13 @@
 [![npm downloads](https://img.shields.io/npm/dt/opencode-mcp-extensions?logo=npm&label=downloads)](https://www.npmjs.com/package/opencode-mcp-extensions)
 [![GitHub stars](https://img.shields.io/github/stars/moritzfl/opencode-mcp-extensions?style=flat&logo=github&label=stars)](https://github.com/moritzfl/opencode-mcp-extensions/stargazers)
 
-Six configurable MCP extensions in one plugin for OpenCode 2.4.5 and newer. Five add MCP extensions; the sixth adapts **poll and webhook** delivery to OpenCode's existing MCP Events push support.
+Six configurable MCP extensions in one plugin for OpenCode 2.4.5 and newer. Five add MCP extensions; the sixth adapts
+**poll and webhook** delivery to OpenCode's existing MCP Events push support.
 
 ## Install from npm
 
-Add the package to `opencode.jsonc`. Use the **global** config (`~/.config/opencode/opencode.jsonc`) for the Apps and Tasks UI in OpenCode Desktop.
+Add the package to `opencode.jsonc`. Use the **global** config (`~/.config/opencode/opencode.jsonc`) for the Apps and
+Tasks UI in OpenCode Desktop.
 
 ```json
 {
@@ -16,7 +18,9 @@ Add the package to `opencode.jsonc`. Use the **global** config (`~/.config/openc
 }
 ```
 
-OpenCode installs the package and [follows npm updates](https://opencode.ai/docs/plugins#manage) with `@latest`. Replace `latest` with an exact published version to pin it. Installing alone opens no MCP connections and starts no relays. Configured auth helpers and Events relays need Node.js 22.12 or newer on the OpenCode service's `PATH`.
+OpenCode installs the package and [follows npm updates](https://opencode.ai/docs/plugins#manage) with `@latest`. Replace
+`latest` with an exact published version to pin it. Installing alone opens no MCP connections and starts no relays.
+Configured auth helpers and Events relays need Node.js 22.12 or newer on the OpenCode service's `PATH`.
 
 ## Configure the extensions
 
@@ -29,7 +33,8 @@ OpenCode installs the package and [follows npm updates](https://opencode.ai/docs
 | `apps`               | Run MCP App tools and render their views inline in Desktop replies.                                      |
 | `events`             | Let native OpenCode event automations consume poll-only and webhook-only event types.                    |
 
-Put each extension's settings under its key in `options`. Omitted extensions use empty settings. Set a key to `false` to disable that extension, including its Desktop UI when disabled in the global config.
+Put each extension's settings under its key in `options`. Omitted extensions use empty settings. Set a key to `false` to
+disable that extension, including its Desktop UI when disabled in the global config.
 
 ```jsonc
 {
@@ -49,15 +54,29 @@ Put each extension's settings under its key in `options`. Omitted extensions use
 }
 ```
 
-**Skills over MCP is native since [OpenCode 2.4.2](https://github.com/anomalyco/opencode/releases/tag/v2.4.2).** Set `"experimental": { "mcp_skills": true }`. OpenCode also supports push Events, interactive OAuth, and static bearer headers directly.
+**Skills over MCP is native since [OpenCode 2.4.2](https://github.com/anomalyco/opencode/releases/tag/v2.4.2).** Set
+`"experimental": { "mcp_skills": true }`. OpenCode also supports push Events, interactive OAuth, and static bearer
+headers directly.
+
+### Extension status
+
+`mcp_extensions_status` reports which extensions loaded, were disabled, or failed. It also checks configured credential
+sources and SSO cache state without returning secrets. Call it with `{"probe": true}` to test live MCP connections; the
+TUI and ACP fallback is `/mcp-status probe`. A failed extension no longer prevents the others from loading.
 
 ### Server Cards
 
-`mcp_discover_cards` lists cards from a named, configured source. Use `type: "card"` for an exact card URL, `"catalog"` for a catalog URL, or `"domain"` to fetch `/.well-known/ai-catalog.json`. Catalog entries can embed cards or link to them. List additional allowed link origins under `sources.<name>.origins`.
+`mcp_discover_cards` lists cards from a named, configured source. Use `type: "card"` for an exact card URL, `"catalog"`
+for a catalog URL, or `"domain"` to fetch `/.well-known/ai-catalog.json`. Catalog entries can embed cards or link to
+them. List additional allowed link origins under `sources.<name>.origins`.
 
-With the ProtocolSoup source above, run `/mcp-card-connect protocolsoup protocolsoup com.protocolsoup/protocol-sandbox`, then ask OpenCode to call `list_protocols` on `protocolsoup`. The command saves the resolved URL for this location; `/mcp-card-forget protocolsoup` removes it. An optional last argument selects a zero-based remote entry. Live tools and capabilities come from the MCP connection.
+With the ProtocolSoup source above, run `/mcp-card-connect protocolsoup protocolsoup com.protocolsoup/protocol-sandbox`,
+then ask OpenCode to call `list_protocols` on `protocolsoup`. The command saves the resolved URL for this location;
+`/mcp-card-forget protocolsoup` removes it. An optional last argument selects a zero-based remote entry. Live tools and
+capabilities come from the MCP connection.
 
-For managed configuration, headers, or URL templates, choose the card and endpoint under `options.server-cards`. The endpoint pin prevents a changed card from redirecting future connections or credentials.
+For managed configuration, headers, or URL templates, choose the card and endpoint under `options.server-cards`. The
+endpoint pin prevents a changed card from redirecting future connections or credentials.
 
 ```jsonc
 {
@@ -73,11 +92,15 @@ For managed configuration, headers, or URL templates, choose the card and endpoi
 }
 ```
 
-`remote` selects a zero-based entry and defaults to `0`. Set `variables` for URL placeholders and `headersFromEnv` for required header values. The plugin never installs local commands from a card.
+`remote` selects a zero-based entry and defaults to `0`. Set `variables` for URL placeholders and `headersFromEnv` for
+required header values. The plugin never installs local commands from a card.
 
 ### Machine and enterprise authorization
 
-The auth extensions register **ordinary OpenCode MCP servers**. Their stdio helper obtains the remote HTTP token and forwards MCP messages, so tools, prompts, resources and native permission checks keep working. Use a unique server name, without a duplicate `mcp.servers` entry. The plugin configuration contains credential **source names**; tokens stay in the helper process. Set environment variables for the OpenCode **service**.
+The auth extensions register **ordinary OpenCode MCP servers**. Their stdio helper obtains the remote HTTP token and
+forwards MCP messages, so tools, prompts, resources and native permission checks keep working. Use a unique server name,
+without a duplicate `mcp.servers` entry. The plugin configuration contains credential **source names**; tokens stay in
+the helper process. Set environment variables for the OpenCode **service**.
 
 Machine grant (`options.client-credentials`):
 
@@ -98,7 +121,8 @@ Machine grant (`options.client-credentials`):
 }
 ```
 
-For signed assertions replace `secretEnv` with `"privateKeyEnv": "REPORTS_SIGNING_KEY"` (PEM) and optionally `"algorithm": "ES256"` (default `RS256`).
+For signed assertions replace `secretEnv` with `"privateKeyEnv": "REPORTS_SIGNING_KEY"` (PEM) and optionally
+`"algorithm": "ES256"` (default `RS256`).
 
 Enterprise grant (`options.enterprise-auth`):
 
@@ -122,7 +146,9 @@ Enterprise grant (`options.enterprise-auth`):
 }
 ```
 
-Your SSO login agent supplies the OIDC ID token. The file is reread for each exchange; `idTokenEnv` is an alternative. Omit `idpSecretEnv` for a public IdP client. The resource authorization server must support the JWT bearer grant and publish protected resource metadata. The resource token endpoint must share the configured issuer's origin.
+Your SSO login agent supplies the OIDC ID token. The file is reread for each exchange; `idTokenEnv` is an alternative.
+Omit `idpSecretEnv` for a public IdP client. The resource authorization server must support the JWT bearer grant and
+publish protected resource metadata. The resource token endpoint must share the configured issuer's origin.
 
 For a browser sign-in handled by the plugin, replace the ID token source with `idpLogin`:
 
@@ -138,11 +164,18 @@ For a browser sign-in handled by the plugin, replace the ID token source with `i
 }
 ```
 
-The first exchange opens the IdP's OpenID Connect authorization page and receives the code on an HTTP loopback redirect. Configure `idpLogin.redirectUri` when the IdP requires an exact pre-registered URI. ID and refresh tokens are cached under the user cache directory (`$XDG_CACHE_HOME/opencode-mcp-extensions`, or the platform equivalent) with owner-only permissions; later connections refresh silently. The scope must include `openid`, and `offline_access` enables refresh tokens. This signs in an existing IdP account; it does not create IdP accounts or register the IdP client. A direct SAML login is not implemented: use an OIDC broker (for example Keycloak or an enterprise sign-in service) in front of a SAML-only IdP, or keep using your SSO login agent.
+The first exchange opens the IdP's OpenID Connect authorization page and receives the code on an HTTP loopback redirect.
+Configure `idpLogin.redirectUri` when the IdP requires an exact pre-registered URI. ID and refresh tokens are cached
+under the user cache directory (`$XDG_CACHE_HOME/opencode-mcp-extensions`, or the platform equivalent) with owner-only
+permissions; later connections refresh silently. The scope must include `openid`, and `offline_access` enables refresh
+tokens. This signs in an existing IdP account; it does not create IdP accounts or register the IdP client. A direct SAML
+login is not implemented: use an OIDC broker (for example Keycloak or an enterprise sign-in service) in front of a
+SAML-only IdP, or keep using your SSO login agent.
 
 ### Tasks and Apps
 
-These extensions own their upstream connections. Set `options.tasks.servers` or `options.apps.servers`. Supported entries:
+These extensions own their upstream connections. Set `options.tasks.servers` or `options.apps.servers`. Supported
+entries:
 
 ```jsonc
 {
@@ -151,28 +184,40 @@ These extensions own their upstream connections. Set `options.tasks.servers` or 
 }
 ```
 
-For remote servers you can also use either `auth` object above. `headersFromEnv` supplies **whole** header values. These connections do not reuse OpenCode's browser OAuth sessions. Listing a server separately in native `mcp.servers` opens a second connection.
+For remote servers you can also use either `auth` object above. `headersFromEnv` supplies **whole** header values. These
+connections do not reuse OpenCode's browser OAuth sessions. Listing a server separately in native `mcp.servers` opens a
+second connection.
 
-**Tasks:** `mcp_task_tools` lists available tools and argument schemas. `mcp_task_start` either returns the ordinary result or saves a task handle. The plugin polls at the server's suggested interval and sends completion or input requests to the originating OpenCode session. `mcp_task_status` and `mcp_task_cancel` take the handle. OpenCode must have the location loaded to poll; stored tasks resume when it loads again. An upstream TTL can expire during downtime.
+**Tasks:** `mcp_task_tools` lists available tools and argument schemas. `mcp_task_start` either returns the ordinary
+result or saves a task handle. The plugin polls at the server's suggested interval and sends completion or input
+requests to the originating OpenCode session. `mcp_task_status` and `mcp_task_cancel` take the handle. OpenCode must
+have the location loaded to poll; stored tasks resume when it loads again. An upstream TTL can expire during downtime.
 
-Open the originating session in Desktop to answer. A single Yes/No field or a closed list of two to five options uses OpenCode's numbered Question panel. Select a row and click **Submit**. **No** answers the question; **Dismiss** cancels the input request. Longer lists, multiple fields, and free-text fields use the native form. The assistant can explain the question; the person using the panel supplies the answer.
+Open the originating session in Desktop to answer. A single Yes/No field or a closed list of two to five options uses
+OpenCode's numbered Question panel. Select a row and click **Submit**. **No** answers the question; **Dismiss** cancels
+the input request. Longer lists, multiple fields, and free-text fields use the native form. The assistant can explain
+the question; the person using the panel supplies the answer.
 
-In the TUI or through ACP, short questions include numbered choices and a request code. For example, choose option 2 or dismiss the request with:
+In the TUI or through ACP, short questions include numbered choices and a request code. For example, choose option 2 or
+dismiss the request with:
 
 ```text
 /mcp-task-answer 4ac23f01b629 2
 /mcp-task-answer 4ac23f01b629 dismiss
 ```
 
-Use the code from your task's input update. If your ACP client does not display background updates, ask for the task's current status to see the choices and code. For other requests, submit a JSON response:
+Use the code from your task's input update. If your ACP client does not display background updates, ask for the task's
+current status to see the choices and code. For other requests, submit a JSON response:
 
 ```text
 /mcp-task-answer <handle> <input-key> {"action":"accept","content":{"approved":true}}
 ```
 
-Use `{"action":"decline"}` or `{"action":"cancel"}` instead to decline. The client advertises elicitation; it does not offer sampling or access to filesystem roots.
+Use `{"action":"decline"}` or `{"action":"cancel"}` instead to decline. The client advertises elicitation; it does not
+offer sampling or access to filesystem roots.
 
-The answer command handles input after the server issues a task handle. A synchronous request for input before task creation is reported to the caller.
+The answer command handles input after the server issues a task handle. A synchronous request for input before task
+creation is reported to the caller.
 
 ![OpenCode Desktop Question panel showing three ways to interpret Python](docs/screenshots/04-task-input.png)
 
@@ -185,7 +230,15 @@ The answer command handles input after the server issues a task handle. A synchr
 
 </details>
 
-**Apps:** `mcp_apps_list` shows model-visible App tools and `mcp_apps_open` calls one. To see the interactive view, have the assistant include the returned `mcp-app` fenced block verbatim in its reply. OpenCode Desktop renders that block in the conversation; the generic tool row does not display the interactive view. TUI and standalone web users can ask for the text summary. The view receives the original input and private result metadata. Calls from the view are restricted to app-visible tools on the originating server and checked against the session's normal tool permissions. Views run in an opaque-origin iframe behind a separate sandbox proxy. Bundled scripts, styles and data assets work by default. For external assets or APIs, set `options.apps.allowedOrigins` to exact HTTPS origins, e.g. `["https://assets.example.com"]`; only origins also requested by the resource's CSP are granted. Device permissions and host navigation are disabled.
+**Apps:** `mcp_apps_list` shows model-visible App tools and `mcp_apps_open` calls one. To see the interactive view, have
+the assistant include the returned `mcp-app` fenced block verbatim in its reply. OpenCode Desktop renders that block in
+the conversation; the generic tool row does not display the interactive view. TUI and standalone web users can ask for
+the text summary. The view receives the original input and private result metadata. Calls from the view are restricted
+to app-visible tools on the originating server and checked against the session's normal tool permissions. Views run in
+an opaque-origin iframe behind a separate sandbox proxy. Bundled scripts, styles and data assets work by default. For
+external assets or APIs, set `options.apps.allowedOrigins` to exact HTTPS origins, e.g.
+`["https://assets.example.com"]`; only origins also requested by the resource's CSP are granted. Device permissions and
+host navigation are disabled.
 
 ![Inline Scenario Modeler in OpenCode Desktop showing 5% growth and $63.4K projected end MRR](docs/screenshots/01-scenario-modeler.png)
 
@@ -200,7 +253,10 @@ The answer command handles input after the server issues a task handle. A synchr
 
 ### Events: poll and webhook delivery
 
-Under `options.events`, give the adapter its own native MCP server name and use that name in OpenCode's **event** automation trigger. Its `events/list` offers the supported upstream types as push; existing automations handle delivery, cursor persistence and resumption. The adapter registers no event-triggered action on installation. Use the upstream server directly for push-only event types.
+Under `options.events`, give the adapter its own native MCP server name and use that name in OpenCode's **event**
+automation trigger. Its `events/list` offers the supported upstream types as push; existing automations handle delivery,
+cursor persistence and resumption. The adapter registers no event-triggered action on installation. Use the upstream
+server directly for push-only event types.
 
 ```jsonc
 {
@@ -217,7 +273,11 @@ Under `options.events`, give the adapter its own native MCP server name and use 
 }
 ```
 
-For polling, omit `webhook`. For webhooks, forward the public HTTPS path **unchanged** to `127.0.0.1:9178` on the host running the relay. Each configured relay with webhooks needs its own port. The relay generates a signing secret per subscription, verifies Standard Webhooks signatures and timestamps, answers verification challenges, renews the server-granted lease, and unsubscribes on cancellation. `prefer` chooses the mode when an upstream type offers both; the other configured mode is used when only that one is available.
+For polling, omit `webhook`. For webhooks, forward the public HTTPS path **unchanged** to `127.0.0.1:9178` on the host
+running the relay. Each configured relay with webhooks needs its own port. The relay generates a signing secret per
+subscription, verifies Standard Webhooks signatures and timestamps, answers verification challenges, renews the
+server-granted lease, and unsubscribes on cancellation. `prefer` chooses the mode when an upstream type offers both; the
+other configured mode is used when only that one is available.
 
 <details>
 <summary>Native OpenCode automation screenshots: polling and webhook delivery</summary>
@@ -230,7 +290,9 @@ For polling, omit `webhook`. For webhooks, forward the public HTTPS path **uncha
 
 ## Verification
 
-`bun run test` builds the plugin and tests against mocked MCP, authorization, and webhook endpoints on loopback. Set `TEST_OPENCODE` to an OpenCode binary matching the SDK version in [`package.json`](package.json) to also test on a clean host. Set `TEST_CHROMIUM` to a Chrome or Chromium executable to test the compiled Desktop bundle in a browser.
+`bun run test` builds the plugin and tests against mocked MCP, authorization, and webhook endpoints on loopback. Set
+`TEST_OPENCODE` to an OpenCode binary matching the SDK version in [`package.json`](package.json) to also test on a clean
+host. Set `TEST_CHROMIUM` to a Chrome or Chromium executable to test the compiled Desktop bundle in a browser.
 
 ```sh
 bun run typecheck
@@ -240,17 +302,21 @@ TEST_OPENCODE="$(command -v opencode)" bun run test
 
 ### Release verification
 
-`npm pack` rebuilds and smoke-tests a real tarball. With `TEST_OPENCODE`, a clean host installs it by name from a local npm registry fixture, checks per-extension options and Desktop discovery, and exercises `@latest` and an exact pin. With `TEST_CHROMIUM`, the packed Desktop bundle is tested against the browser fixtures.
+`npm pack` rebuilds and smoke-tests a real tarball. With `TEST_OPENCODE`, a clean host installs it by name from a local
+npm registry fixture, checks per-extension options and Desktop discovery, and exercises `@latest` and an exact pin. With
+`TEST_CHROMIUM`, the packed Desktop bundle is tested against the browser fixtures.
 
 ```sh
 TEST_OPENCODE="$(command -v opencode)" npm pack --dry-run
 ```
 
-The package contains the built server and Desktop entries, the auth and relay helpers, [release notes](CHANGELOG.md), screenshots, and bundled third-party notices.
+The package contains the built server and Desktop entries, the auth and relay helpers, [release notes](CHANGELOG.md),
+screenshots, and bundled third-party notices.
 
 ## Upstream drift checks
 
-[MCP upstream drift](.github/workflows/drift.yml) runs daily at **05:17 UTC** on GitHub Actions and accepts a manual **Run workflow**. Each check reports independently:
+[MCP upstream drift](.github/workflows/drift.yml) runs daily at **05:17 UTC** on GitHub Actions and accepts a manual
+**Run workflow**. Each check reports independently:
 
 | Local command            | What triggers review                                                                                                                                                                                                                                                                                          |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -258,9 +324,15 @@ The package contains the built server and Desktop entries, the auth and relay he
 | `bun run drift:opencode` | Changes to the latest stable V2 tag **or** the development branch: MCP-related experimental flags, negotiation and transport code, extension identifiers, wire methods and SDK dependencies. Source changes are leads for review, not proof of support.                                                       |
 | `bun run drift:probe`    | A real, plugin-free copy of the newest V2 release behaves differently. It checks advertised extensions, their settings, Skills registration and card requests with default flags and again with experimental flags enabled. It also checks whether native OAuth performs a headless client-credentials grant. |
 
-The source checks resolve live Git refs on every run. They exit `0` for no relevant changes, `1` for drift (with changed items and upstream comparison links), and `2` if the check could not complete. They cache Git objects locally; `DRIFT_CACHE_DIR` overrides the cache directory. The runtime probe installs the exact tagged CLI temporarily through npm, or accepts `TEST_OPENCODE` pointing at that release.
+The source checks resolve live Git refs on every run. They exit `0` for no relevant changes, `1` for drift (with changed
+items and upstream comparison links), and `2` if the check could not complete. They cache Git objects locally;
+`DRIFT_CACHE_DIR` overrides the cache directory. The runtime probe installs the exact tagged CLI temporarily through
+npm, or accepts `TEST_OPENCODE` pointing at that release.
 
-After reviewing a source report, run `bun run drift:spec --write-baseline` or `bun run drift:opencode --write-baseline` and inspect the diff in [`drift/`](drift/). For a runtime change, verify the new behavior before updating the expectations in [`test/opencode.test.ts`](test/opencode.test.ts). The scheduled workflow cannot update baselines or disable plugins.
+After reviewing a source report, run `bun run drift:spec --write-baseline` or `bun run drift:opencode --write-baseline`
+and inspect the diff in [`drift/`](drift/). For a runtime change, verify the new behavior before updating the
+expectations in [`test/opencode.test.ts`](test/opencode.test.ts). The scheduled workflow cannot update baselines or
+disable plugins.
 
 ## License
 

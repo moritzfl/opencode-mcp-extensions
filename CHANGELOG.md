@@ -2,14 +2,22 @@
 
 All notable changes to this project will be documented in this file.
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
 ### Added
 
-- Sign in to Enterprise-Managed Authorization with a browser-based OpenID Connect login. ID and refresh tokens are cached with owner-only permissions and refreshed silently; `idTokenFile` and `idTokenEnv` still work.
+- Sign in to Enterprise-Managed Authorization with a browser-based OpenID Connect login. ID and refresh tokens are
+  cached with owner-only permissions and refreshed silently; `idTokenFile` and `idTokenEnv` still work.
+- Check extension load state, credential sources, SSO cache status and live MCP connections with `mcp_extensions_status`
+  or `/mcp-status [probe]`.
+
+### Fixed
+
+- A broken extension configuration no longer prevents the other extensions from loading.
+- The first interactive SSO sign-in creates the token cache directory before taking its lock.
 
 ## [0.2.1] - 2026-12-04
 
@@ -21,7 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Install and update all six extensions through one `opencode-mcp-extensions` package entry in OpenCode. Configure or disable each extension in its own options block. This replaces the standalone plugin directories.
+- Install and update all six extensions through one `opencode-mcp-extensions` package entry in OpenCode. Configure or
+  disable each extension in its own options block. This replaces the standalone plugin directories.
 
 ## [0.1.0] - 2026-12-03
 
@@ -29,7 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Discover and connect remote MCP servers from Server Cards and AI Catalogs.
 - Connect MCP servers with OAuth Client Credentials or Enterprise-Managed Authorization.
-- Run durable MCP Tasks and answer short choices in Desktop's Question panel or with numbered replies in the TUI and ACP clients.
+- Run durable MCP Tasks and answer short choices in Desktop's Question panel or with numbered replies in the TUI and ACP
+  clients.
 - Render interactive MCP Apps inside Desktop conversations.
 - Use poll-only and webhook-only MCP Events in OpenCode's native event automations.
 
