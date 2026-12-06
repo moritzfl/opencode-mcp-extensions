@@ -3,7 +3,8 @@ import { Schema as S } from "effect"
 import { fromJsonSchema } from "@modelcontextprotocol/client"
 import { createHash } from "node:crypto"
 import { address, endpoint, env, envName, serverName, strict, text } from "./shared/config.ts"
-import { object } from "./shared/types.ts"
+import { registerProbe, type Check } from "./shared/diagnostics.ts"
+import { object, message } from "./shared/types.ts"
 
 const cardType = "application/mcp-server-card+json"
 const catalogType = "application/ai-catalog+json"
@@ -133,6 +134,34 @@ export default {
       if (!Object.hasOwn(sources, key)) throw new Error("Unknown card source.")
       return discover(sources[key], AbortSignal.any([AbortSignal.timeout(15000), ...(signal ? [signal] : [])]))
     }
+    registerProbe(ctx, {
+      extension: "mcp-server-cards",
+      async run({ live, signal }) {
+        if (!live) return []
+        const checks: Check[] = []
+        for (const [name, source] of Object.entries(sources)) {
+          try {
+            const cards = await discover(source, AbortSignal.any([signal, AbortSignal.timeout(10000)]))
+            checks.push({
+              extension: "mcp-server-cards",
+              server: name,
+              stage: "discovery",
+              status: "ok",
+              message: `Discovered ${cards.length} card${cards.length === 1 ? "" : "s"}.`,
+            })
+          } catch (error) {
+            checks.push({
+              extension: "mcp-server-cards",
+              server: name,
+              stage: "discovery",
+              status: "error",
+              message: message(error),
+            })
+          }
+        }
+        return checks
+      },
+    })
     const lists = new Map<string, Card[]>()
     const registrations = new Map<string, Registration>()
     for (const [name, choice] of Object.entries(config.servers ?? {})) {

@@ -34,6 +34,8 @@ export interface LoginOptions {
   /** Test hook. The default is a user cache file keyed by issuer and client. */
   cacheFile?: string
   timeoutMs?: number
+  /** Refuse to start a browser flow when no cached identity is available. */
+  allowLogin?: boolean
 }
 
 function scopes(login: Login) {
@@ -190,6 +192,32 @@ function validToken(tokens: StoredTokens | undefined, issuer: string, clientId: 
     return idToken(tokens, issuer, clientId)
   } catch {
     return
+  }
+}
+
+export type CachedIdentity = {
+  state: "missing" | "refreshable" | "expired" | "valid" | "invalid"
+  refreshable: boolean
+  expiresAt?: string
+}
+
+export async function cachedIdentity(config: Enterprise, options: LoginOptions = {}): Promise<CachedIdentity> {
+  if (!config.idpLogin) return { state: "missing", refreshable: false }
+  const cache = new TokenCache(config.idpLogin, config.idpClientId)
+  const tokens = (await cache.read(options))?.tokens
+  const refreshable = Boolean(tokens?.refresh_token)
+  if (!tokens?.id_token) return { state: refreshable ? "refreshable" : "missing", refreshable }
+  try {
+    const claims = decodeClaims(tokens.id_token)
+    if (typeof claims.exp !== "number") return { state: "invalid", refreshable }
+    const expiresAt = new Date(claims.exp * 1000).toISOString()
+    return {
+      state: claims.exp > Date.now() / 1000 + EXPIRY_SKEW_SECONDS ? "valid" : "expired",
+      refreshable,
+      expiresAt,
+    }
+  } catch {
+    return { state: "invalid", refreshable }
   }
 }
 
@@ -384,6 +412,8 @@ export function interactiveIdentity(config: Enterprise, options: LoginOptions = 
         }
       }
 
+      if (options.allowLogin === false)
+        throw new Error("SSO sign-in required. Run the sign-in flow before probing this server.")
       const { tokens, nonce } = await signIn(issuerMetadata)
       const token = idToken(tokens, issuer.href, config.idpClientId, nonce)
       await cache.write(options, { ...tokens, issuer: issuer.href })

@@ -23,10 +23,12 @@ function staticIdentity(config: Enterprise) {
   }
 }
 
-function provider(config: Auth, fetchFn: FetchLike) {
+function provider(config: Auth, fetchFn: FetchLike, options: { allowInteractive?: boolean }) {
   const common = { clientId: config.clientId, scope: config.scope, expectedIssuer: config.issuer }
   if (config.type === "enterprise-auth") {
-    const identity = config.idpLogin ? interactiveIdentity(config) : staticIdentity(config)
+    const identity = config.idpLogin
+      ? interactiveIdentity(config, { allowLogin: options.allowInteractive !== false })
+      : staticIdentity(config)
     return new CrossAppAccessProvider({
       ...common,
       clientSecret: env(config.secretEnv),
@@ -59,7 +61,7 @@ function provider(config: Auth, fetchFn: FetchLike) {
   return new ClientCredentialsProvider({ ...common, clientSecret: env(config.secretEnv!) })
 }
 
-export function httpTransport(config: Remote) {
+export function httpTransport(config: Remote, options: { allowInteractive?: boolean } = {}) {
   const url = endpoint(config.url)
   const issuer = config.auth && endpoint(config.auth.issuer)
   const idp = config.auth?.type === "enterprise-auth" ? endpoint(config.auth.idpTokenEndpoint) : undefined
@@ -83,7 +85,7 @@ export function httpTransport(config: Remote) {
     return fetch(input, { ...init, redirect: "error" })
   }
   return new StreamableHTTPClientTransport(url, {
-    ...(config.auth ? { authProvider: provider(config.auth, fetchFn) } : {}),
+    ...(config.auth ? { authProvider: provider(config.auth, fetchFn, options) } : {}),
     requestInit: { headers },
     fetch: fetchFn,
     onInsufficientScope: "throw",

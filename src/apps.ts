@@ -3,7 +3,9 @@ import type { Plugin } from "@opencode/plugin"
 import { getToolUiResourceUri, RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/app-bridge"
 import { Schema as S } from "effect"
 import type { Client, Tool } from "@modelcontextprotocol/client"
+import { probeServers } from "./auth/diagnostic.ts"
 import { address, servers, strict } from "./shared/config.ts"
+import { registerProbe } from "./shared/diagnostics.ts"
 import { catalog, fingerprint, permit, upstreams, visibleResult, visibleTool } from "./shared/client.ts"
 import { input } from "./shared/schema.ts"
 import { asJson, object, type Args } from "./shared/types.ts"
@@ -46,6 +48,10 @@ export default {
     )(ctx.options)
     const config = options.servers ?? {}
     const origins = options.allowedOrigins ?? []
+    registerProbe(ctx, {
+      extension: "mcp-apps",
+      run: ({ live, signal }) => probeServers("mcp-apps", config, live, signal),
+    })
     // Initialization-era Apps servers advertise their views in the tool catalog.
     // Require the extension declaration on modern connections.
     const pool = upstreams(

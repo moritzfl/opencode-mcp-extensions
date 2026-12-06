@@ -15,7 +15,9 @@ import {
   type ElicitResultV2,
 } from "@modelcontextprotocol/ext-tasks/core/v2"
 import { Schema as S } from "effect"
+import { probeServers } from "./auth/diagnostic.ts"
 import { servers, strict } from "./shared/config.ts"
+import { registerProbe } from "./shared/diagnostics.ts"
 import { catalog, fingerprint, permit, upstreams, visibleResult, visibleTool } from "./shared/client.ts"
 import { object, asJson, message, type Args, type PermissionCall, type ToolCall } from "./shared/types.ts"
 import { input } from "./shared/schema.ts"
@@ -57,6 +59,10 @@ export default {
   id: "mcp-tasks",
   async setup(ctx) {
     const config = S.decodeUnknownSync(S.Struct({ servers: S.optionalKey(servers) }), strict)(ctx.options).servers ?? {}
+    registerProbe(ctx, {
+      extension: "mcp-tasks",
+      run: ({ live, signal }) => probeServers("mcp-tasks", config, live, signal),
+    })
     const pool = upstreams(
       ctx,
       config,

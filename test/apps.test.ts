@@ -21,6 +21,44 @@ test("the suite reports unknown extensions and invalid options", async (t) => {
   assert.match(status.failed[0].error, /Expected (?:an array|object)/)
 })
 
+test("the suite reports missing credentials in status checks", async (t) => {
+  const previous = process.env.MISSING_STATUS_SECRET
+  delete process.env.MISSING_STATUS_SECRET
+  t.after(() => {
+    if (previous !== undefined) process.env.MISSING_STATUS_SECRET = previous
+  })
+  const ctx = context({
+    "client-credentials": {
+      servers: {
+        remote: {
+          url: "https://tools.example.com/mcp",
+          auth: {
+            type: "client-credentials",
+            issuer: "https://auth.example.com",
+            clientId: "test-client",
+            secretEnv: "MISSING_STATUS_SECRET",
+          },
+        },
+      },
+    },
+  })
+  t.after(await ctx.load())
+  const status = JSON.parse(await ctx.run("mcp_extensions_status", {})) as {
+    checks: { extension: string; server?: string; stage: string; status: string; message: string }[]
+  }
+  assert.deepEqual(status.checks, [
+    {
+      extension: "mcp-client-credentials",
+      server: "remote",
+      stage: "credential",
+      status: "error",
+      message: "Missing environment variable MISSING_STATUS_SECRET.",
+    },
+  ])
+  await ctx.command("mcp-status", "")
+  assert.match(ctx.messages.at(-1)?.text ?? "", /"version": "0\.2\.1"[\s\S]*"client-credentials"/)
+})
+
 test("App network policy intersects the resource declaration and configured exact HTTPS origins", () => {
   const csp = allowedCsp(
     {

@@ -1,10 +1,11 @@
 import type { Plugin } from "@opencode/plugin"
+import { fromJsonSchema } from "@modelcontextprotocol/client"
 import apps from "./apps.ts"
 import { authPlugin } from "./auth/plugin.ts"
 import events from "./events.ts"
 import serverCards from "./server-cards.ts"
 import tasks from "./tasks.ts"
-import { input } from "./shared/schema.ts"
+import { diagnostics, type Check } from "./shared/diagnostics.ts"
 import { message, object } from "./shared/types.ts"
 import { version } from "./shared/version.ts"
 
@@ -31,6 +32,7 @@ export default {
     const loaded: string[] = []
     const disabled: string[] = []
     const failed: { extension: string; error: string }[] = []
+    const probes = diagnostics(ctx)
     const stop = async () => {
       for (const result of await Promise.allSettled(cleanups.splice(0).map(async (cleanup) => cleanup()))) {
         if (result.status === "rejected") console.error("MCP extension cleanup failed:", result.reason)
@@ -54,26 +56,59 @@ export default {
       }
     }
 
+    async function snapshot(live: boolean, signal: AbortSignal) {
+      const checks: Check[] = []
+      for (const diagnostic of probes) {
+        try {
+          checks.push(...(await diagnostic.run({ live, signal })))
+        } catch (error) {
+          checks.push({
+            extension: diagnostic.extension,
+            stage: "status",
+            status: "error",
+            message: message(error),
+          })
+        }
+      }
+      return { version, loaded, disabled, failed, checks }
+    }
+
     await ctx.tool.transform((editor) =>
       editor.add({
         name: "mcp_extensions_status",
-        description: "Report configured MCP extension status and any extension that failed to load.",
-        input: input<Record<string, never>>({}),
-        execute: async (_input, call) => {
+        description:
+          "Report configured MCP extension status and failed extensions. Set probe to true to test credentials and live MCP connections.",
+        input: fromJsonSchema<{ probe?: boolean }>({
+          type: "object",
+          properties: { probe: { type: "boolean" } },
+          additionalProperties: false,
+        }),
+        execute: async ({ probe }, call) => {
           await ctx.permission.assert({
             sessionID: call.sessionID,
             agent: call.agent,
             action: "mcp_extensions_status",
             resources: ["*"],
           })
-          return {
-            content: JSON.stringify({
-              version,
-              loaded,
-              disabled,
-              failed,
-            }),
-          }
+          return { content: JSON.stringify(await snapshot(probe === true, call.signal)) }
+        },
+      }),
+    )
+
+    await ctx.command.transform((editor) =>
+      editor.add({
+        name: "mcp-status",
+        description: "Show MCP extension status. Use /mcp-status probe to test credentials and live connections.",
+        execute: async ({ sessionID, prompt }) => {
+          const argument = prompt.text.trim()
+          if (argument && argument !== "probe") throw new Error("Usage: /mcp-status [probe]")
+          await ctx.permission.assert({ sessionID, action: "mcp_extensions_status", resources: ["*"] })
+          const result = await snapshot(argument === "probe", AbortSignal.timeout(30000))
+          await ctx.session.synthetic({
+            sessionID,
+            text: JSON.stringify(result, null, 2),
+            resume: false,
+          })
         },
       }),
     )

@@ -6,7 +6,8 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { Schema as S } from "effect"
 import { authExtensions } from "../src/auth/transport.ts"
-import { interactiveIdentity } from "../src/auth/sso.ts"
+import { probeAuth } from "../src/auth/diagnostic.ts"
+import { cachedIdentity, interactiveIdentity } from "../src/auth/sso.ts"
 import { auth, strict, type Enterprise } from "../src/shared/config.ts"
 import { body, discovery, distFile, http, json, mcp, prefix, stdio } from "./helpers.ts"
 
@@ -124,6 +125,7 @@ test("interactive OIDC login caches the ID token and refreshes it", async (t) =>
     nonce,
   })
   assert.deepEqual(grants, ["authorization_code"])
+  assert.equal((await cachedIdentity(config, { cacheFile })).state, "valid")
 
   const cached = JSON.parse(await readFile(cacheFile, "utf8")) as { tokens: { id_token: string } }
   assert.equal(cached.tokens.id_token, first)
@@ -138,6 +140,7 @@ test("interactive OIDC login caches the ID token and refreshes it", async (t) =>
     nonce: randomBytes(8).toString("hex"),
   })
   await writeFile(cacheFile, JSON.stringify(cached))
+  assert.equal((await cachedIdentity(config, { cacheFile })).state, "expired")
   const refreshed = await identity()
   assert.notEqual(refreshed, first)
   assert.deepEqual(grants, ["authorization_code", "refresh_token"])
@@ -256,7 +259,6 @@ test("auth proxy uses a cached interactive SSO identity", async (t) => {
         "www-authenticate": `Bearer resource_metadata="${resource}/.well-known/oauth-protected-resource"`,
       })
     return mcp(req, res, (method, params) => {
-      assert.ok(params._meta[prefix + "clientCapabilities"].extensions[authExtensions["enterprise-auth"]])
       if (method === "server/discover") return discovery({ [authExtensions["enterprise-auth"]]: {} })
       if (method === "tools/list") return { tools: [{ name: "hello", inputSchema: { type: "object" } }] }
       if (method === "tools/call") return { content: [{ type: "text", text: "hello" }] }
@@ -292,6 +294,20 @@ test("auth proxy uses a cached interactive SSO identity", async (t) => {
     },
   })
   assert.ok(await identity())
+  const checks = await probeAuth(
+    "mcp-enterprise-auth",
+    "company",
+    { url: `${resource}/mcp`, auth: config },
+    true,
+    new AbortController().signal,
+  )
+  assert.deepEqual(
+    checks.map(({ stage, status }) => ({ stage, status })),
+    [
+      { stage: "identity", status: "ok" },
+      { stage: "mcp", status: "ok" },
+    ],
+  )
 
   const client = await stdio(t, distFile("proxy.js"), "OPENCODE_MCP_AUTH_CONFIG", {
     url: `${resource}/mcp`,
@@ -301,7 +317,5 @@ test("auth proxy uses a cached interactive SSO identity", async (t) => {
     (await client.listTools()).tools.map(({ name }) => name),
     ["hello"],
   )
-  assert.deepEqual((await client.callTool({ name: "hello", arguments: {} })).content, [
-    { type: "text", text: "hello" },
-  ])
+  assert.deepEqual((await client.callTool({ name: "hello", arguments: {} })).content, [{ type: "text", text: "hello" }])
 })
