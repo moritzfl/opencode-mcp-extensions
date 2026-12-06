@@ -23,8 +23,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Report upstream event types and delivery modes from `/mcp-status probe`, including webhook verification and the last
   delivered event.
 - Fall back to the OS keychain for absent `secretEnv`, `privateKeyEnv`, `idpSecretEnv` and `headersFromEnv` values.
-- Register the enterprise IdP client dynamically when `idpClientId` is omitted and the IdP supports dynamic
-  registration.
+- Register the enterprise IdP client dynamically when `idpClientId` is omitted, or use an HTTPS Client ID Metadata
+  Document URL where the IdP supports it.
 
 ### Fixed
 

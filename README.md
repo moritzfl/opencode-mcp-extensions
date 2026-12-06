@@ -177,7 +177,8 @@ polls the token endpoint. The SSO cache uses an OS keychain key with an encrypte
 `idpLogin.cache` to `keychain` to require it, or `file` for the legacy plaintext file. On Linux, Secret Service can be
 provided by KeePassXC. A direct SAML login is not implemented: use an OIDC broker (for example Keycloak or an enterprise
 sign-in service) in front of a SAML-only IdP, or keep using your SSO login agent. Omit `idpClientId` to use dynamic
-client registration when the IdP publishes a registration endpoint; dynamic registration requires browser mode. See
+client registration when the IdP publishes a registration endpoint; dynamic registration requires browser mode. An HTTPS
+`idpClientId` can be a Client ID Metadata Document URL when the IdP supports that form of client identity. See
 [the direct SAML decision gate](docs/direct-saml.md) before planning a native SAML SP, and
 [the keychain research](docs/keychain.md) for the KeePass and platform details.
 
