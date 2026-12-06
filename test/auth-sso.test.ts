@@ -9,7 +9,7 @@ import { authExtensions } from "../src/auth/transport.ts"
 import { probeAuth } from "../src/auth/diagnostic.ts"
 import { cachedIdentity, interactiveIdentity } from "../src/auth/sso.ts"
 import { auth, strict, type Enterprise } from "../src/shared/config.ts"
-import { body, discovery, distFile, http, json, mcp, prefix, stdio } from "./helpers.ts"
+import { body, context, discovery, distFile, http, json, mcp, prefix, stdio } from "./helpers.ts"
 
 function jwt(claims: Record<string, unknown>) {
   const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url")
@@ -318,4 +318,36 @@ test("auth proxy uses a cached interactive SSO identity", async (t) => {
     ["hello"],
   )
   assert.deepEqual((await client.callTool({ name: "hello", arguments: {} })).content, [{ type: "text", text: "hello" }])
+})
+
+test("enterprise SSO logout reports an empty cache", async (t) => {
+  const cacheHome = await mkdtemp(join(tmpdir(), "opencode-mcp-sso-logout-"))
+  const previous = process.env.XDG_CACHE_HOME
+  process.env.XDG_CACHE_HOME = cacheHome
+  t.after(async () => {
+    if (previous === undefined) delete process.env.XDG_CACHE_HOME
+    else process.env.XDG_CACHE_HOME = previous
+    await rm(cacheHome, { recursive: true, force: true })
+  })
+  const ctx = context({
+    "enterprise-auth": {
+      servers: {
+        company: {
+          url: "https://tools.example.com/mcp",
+          auth: {
+            type: "enterprise-auth",
+            issuer: "https://auth.example.com",
+            clientId: "resource-client",
+            secretEnv: "RESOURCE_SECRET",
+            idpTokenEndpoint: "https://sso.example.com/token",
+            idpClientId: "sso-client",
+            idpLogin: { issuer: "https://sso.example.com" },
+          },
+        },
+      },
+    },
+  })
+  t.after(await ctx.load())
+  await ctx.command("mcp-sso-logout", "company")
+  assert.match(ctx.messages.at(-1)?.text ?? "", /No cached SSO identity for company/)
 })

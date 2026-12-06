@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process"
 import { createHash, randomBytes } from "node:crypto"
-import { mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
+import { access, mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
@@ -221,6 +221,11 @@ export async function cachedIdentity(config: Enterprise, options: LoginOptions =
   }
 }
 
+export async function forgetIdentity(config: Enterprise, options: LoginOptions = {}) {
+  if (!config.idpLogin) return false
+  return new TokenCache(config.idpLogin, config.idpClientId).remove(options)
+}
+
 class TokenCache {
   private readonly login: Login
   private readonly clientId: string
@@ -256,6 +261,17 @@ class TokenCache {
       { mode: 0o600 },
     )
     await rename(temporary, file)
+  }
+
+  async remove(options: LoginOptions) {
+    const { file } = this.paths(options)
+    try {
+      await access(file)
+      await rm(file)
+      return true
+    } catch {
+      return false
+    }
   }
 
   async exclusiveToken(options: LoginOptions, run: () => Promise<string>): Promise<string> {
