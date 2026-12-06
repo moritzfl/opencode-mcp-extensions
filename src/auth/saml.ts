@@ -207,6 +207,7 @@ export async function samlLogin(config: Enterprise, options: LoginOptions = {}):
       new SAML({
         entryPoint: login.entryPoint!,
         issuer: login.spEntityId!,
+        idpIssuer: login.issuer,
         callbackUrl: callbackUrl.href,
         idpCert: certificate,
         audience: login.audience ?? login.spEntityId,
