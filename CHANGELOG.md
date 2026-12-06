@@ -21,6 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Reopen recent App views from the **MCP Apps** side panel even when the assistant omits the `mcp-app` fence.
 - Show running tasks in the **MCP Tasks** side panel with question focus and cooperative cancellation state.
 - Report upstream event types and delivery modes from `/mcp-status probe`.
+- Fall back to the OS keychain for absent `secretEnv`, `privateKeyEnv`, `idpSecretEnv` and `headersFromEnv` values.
 
 ### Fixed
 

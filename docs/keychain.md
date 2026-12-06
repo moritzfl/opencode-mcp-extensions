@@ -43,6 +43,12 @@ supported platform. The encrypted file is still subject to owner-only permission
   silently using the non-persistent keyutils store.
 - Logout removes the encrypted file and the keychain entry.
 
+## Static credentials
+
+Environment variables remain the first source for client secrets, private keys, IdP secrets and `headersFromEnv`. If a
+referenced variable is absent, the plugin synchronously reads the OS keychain entry `opencode-mcp-extensions` /
+`secret:<VARIABLE_NAME>`. Environment values take precedence.
+
 ## KeePass
 
 KeePassXC on Linux can act as a Secret Service provider over DBus. When it is configured with a Secret Service group,

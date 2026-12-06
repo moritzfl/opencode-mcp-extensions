@@ -1,4 +1,5 @@
 import { Schema as S } from "effect"
+import { keychainPassword } from "../auth/keychain.ts"
 
 export function endpoint(value: string) {
   const url = new URL(value)
@@ -97,6 +98,8 @@ export type Login = typeof login.Type
 export const strict = { onExcessProperty: "error" } as const
 
 export function env(name: string) {
-  if (!Object.hasOwn(process.env, name) || !process.env[name]) throw new Error(`Missing environment variable ${name}.`)
-  return process.env[name]!
+  if (Object.hasOwn(process.env, name) && process.env[name]) return process.env[name]!
+  const keychain = keychainPassword(`secret:${name}`)
+  if (keychain) return keychain
+  throw new Error(`Missing environment variable ${name}.`)
 }

@@ -100,7 +100,9 @@ required header values. The plugin never installs local commands from a card.
 The auth extensions register **ordinary OpenCode MCP servers**. Their stdio helper obtains the remote HTTP token and
 forwards MCP messages, so tools, prompts, resources and native permission checks keep working. Use a unique server name,
 without a duplicate `mcp.servers` entry. The plugin configuration contains credential **source names**; tokens stay in
-the helper process. Set environment variables for the OpenCode **service**.
+the helper process. Set environment variables for the OpenCode **service**. If a referenced environment variable is
+absent, the plugin checks the OS keychain under service `opencode-mcp-extensions` and account `secret:<VARIABLE_NAME>`.
+Environment variables win when both exist.
 
 Machine grant (`options.client-credentials`):
 
