@@ -5,6 +5,7 @@ import { Schema as S } from "effect"
 import { upstreams } from "../shared/client.ts"
 import { env, strict } from "../shared/config.ts"
 import { object, message } from "../shared/types.ts"
+import { version as packageVersion } from "../shared/version.ts"
 import { argumentHeaders, headerValue } from "../shared/headers.ts"
 import { followWebhook, receiver } from "./webhook.ts"
 import {
@@ -21,7 +22,7 @@ import {
 const version = "2026-07-28"
 const extension = "io.modelcontextprotocol/events"
 const config = S.decodeUnknownSync(relayConfig, strict)(JSON.parse(env("OPENCODE_MCP_EVENTS_CONFIG")))
-const info = { name: "opencode-mcp-events", version: "0.2.1" }
+const info = { name: "opencode-mcp-events", version: packageVersion }
 const pool = upstreams({ app: info }, { remote: config.upstream }, extension, {})
 const downstream = new StdioServerTransport()
 const running = new Map<number | string, AbortController>()

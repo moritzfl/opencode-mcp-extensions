@@ -1,6 +1,7 @@
 import { AppBridge, PostMessageTransport } from "@modelcontextprotocol/ext-apps/app-bridge"
 import type { AppView } from "./rpc.ts"
 import type { CallToolResult, ListToolsResult } from "@modelcontextprotocol/client"
+import { version } from "../shared/version.ts"
 export interface ViewApi {
   call(name: string, args: Record<string, unknown>): Promise<CallToolResult>
   tools(): Promise<ListToolsResult>
@@ -19,7 +20,7 @@ export function mountFrame(frame: HTMLIFrameElement, view: AppView, api: ViewApi
   frame.title = view.title
   const bridge = new AppBridge(
     null,
-    { name: "OpenCode", version: "0.2.1" },
+    { name: "OpenCode", version },
     { serverTools: {} },
     {
       hostContext: { platform: "desktop", displayMode: "inline", availableDisplayModes: ["inline"] },
