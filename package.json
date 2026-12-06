@@ -61,16 +61,16 @@
     "@node-saml/node-saml": "5.2.0",
     "@opencode/plugin": "2.4.5",
     "@types/bun": "1.4.5",
-    "@types/node": "^22.0.0",
-    "effect": "4.1.0",
-    "esbuild": "^0.28.0",
+    "@types/node": "^22.20.7",
+    "effect": "4.2.0",
+    "esbuild": "^0.28.2",
     "playwright-core": "1.65.2",
-    "prettier": "3.10.1",
+    "prettier": "3.10.2",
     "samlify": "2.15.1",
     "solid-js": "^1.9.20",
     "typescript": "7.0.2",
     "vite": "7.3.8",
-    "vite-plugin-solid": "^2.11.10"
+    "vite-plugin-solid": "^2.11.17"
   },
   "dependencies": {
     "@napi-rs/keyring": "2.1.2"
