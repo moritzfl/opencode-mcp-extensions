@@ -5,9 +5,10 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import { Schema as S } from "effect"
+import { authExtensions } from "../src/auth/transport.ts"
 import { interactiveIdentity } from "../src/auth/sso.ts"
 import { auth, strict, type Enterprise } from "../src/shared/config.ts"
-import { body, http, json } from "./helpers.ts"
+import { body, discovery, distFile, http, json, mcp, prefix, stdio } from "./helpers.ts"
 
 function jwt(claims: Record<string, unknown>) {
   const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url")
@@ -159,4 +160,148 @@ test("enterprise auth accepts exactly one identity source", () => {
     () => decode({ ...base, idpLogin: { issuer: "https://idp.example.com", redirectUri: "https://example.com/cb" } }),
     /loopback/,
   )
+})
+
+test("auth proxy uses a cached interactive SSO identity", async (t) => {
+  const cacheHome = await mkdtemp(join(tmpdir(), "opencode-mcp-sso-proxy-"))
+  const previousCache = process.env.XDG_CACHE_HOME
+  process.env.XDG_CACHE_HOME = cacheHome
+  t.after(async () => {
+    if (previousCache === undefined) delete process.env.XDG_CACHE_HOME
+    else process.env.XDG_CACHE_HOME = previousCache
+    await rm(cacheHome, { recursive: true, force: true })
+  })
+
+  let idp = ""
+  let auth = ""
+  let resource = ""
+  let access = ""
+  let nonce = ""
+  const jag = randomBytes(24).toString("base64url")
+  const idpServer = await http(t, async (req, res) => {
+    if (req.method === "GET" && req.url === "/.well-known/openid-configuration")
+      return json(res, {
+        issuer: idp,
+        authorization_endpoint: `${idp}/authorize`,
+        token_endpoint: `${idp}/token`,
+        jwks_uri: `${idp}/jwks`,
+        response_types_supported: ["code"],
+        subject_types_supported: ["public"],
+        id_token_signing_alg_values_supported: ["none"],
+        code_challenge_methods_supported: ["S256"],
+        token_endpoint_auth_methods_supported: ["client_secret_post"],
+        scopes_supported: ["openid", "offline_access"],
+      })
+    if (req.method === "GET" && req.url?.startsWith("/authorize")) {
+      const url = new URL(req.url, idp)
+      nonce = url.searchParams.get("nonce")!
+      const redirect = new URL(url.searchParams.get("redirect_uri")!)
+      redirect.searchParams.set("code", "authorization-code")
+      redirect.searchParams.set("state", url.searchParams.get("state")!)
+      redirect.searchParams.set("iss", idp)
+      res.writeHead(302, { location: redirect.href }).end()
+      return
+    }
+    if (req.method === "POST" && req.url === "/token") {
+      const form = new URLSearchParams(await body(req))
+      if (form.get("grant_type") === "authorization_code")
+        return json(res, {
+          access_token: "sso-access",
+          token_type: "Bearer",
+          refresh_token: "sso-refresh",
+          id_token: jwt({
+            iss: idp,
+            aud: "sso-client",
+            exp: Math.floor(Date.now() / 1000) + 3600,
+            nonce,
+          }),
+        })
+      assert.equal(form.get("grant_type"), "urn:ietf:params:oauth:grant-type:token-exchange")
+      assert.equal(form.get("subject_token_type"), "urn:ietf:params:oauth:token-type:id_token")
+      assert.equal(form.get("audience"), auth)
+      assert.equal(form.get("resource"), `${resource}/mcp`)
+      return json(res, {
+        access_token: jag,
+        token_type: "N_A",
+        issued_token_type: "urn:ietf:params:oauth:token-type:id-jag",
+      })
+    }
+    json(res, {}, 404)
+  })
+  idp = idpServer
+
+  const authServer = await http(t, async (req, res) => {
+    if (req.method === "GET")
+      return json(res, {
+        issuer: auth,
+        token_endpoint: `${auth}/token`,
+        authorization_endpoint: `${auth}/authorize`,
+        response_types_supported: ["code"],
+        token_endpoint_auth_methods_supported: ["client_secret_basic"],
+        grant_types_supported: ["urn:ietf:params:oauth:grant-type:jwt-bearer"],
+      })
+    const form = new URLSearchParams(await body(req))
+    assert.equal(form.get("grant_type"), "urn:ietf:params:oauth:grant-type:jwt-bearer")
+    assert.equal(form.get("assertion"), jag)
+    access = `resource-access-${randomBytes(6).toString("hex")}`
+    json(res, { access_token: access, expires_in: 120, token_type: "Bearer" })
+  })
+  auth = authServer
+
+  const resourceServer = await http(t, async (req, res) => {
+    if (req.url?.startsWith("/.well-known"))
+      return json(res, { resource: `${resource}/mcp`, authorization_servers: [auth] })
+    if (req.headers.authorization !== `Bearer ${access}`)
+      return json(res, {}, 401, {
+        "www-authenticate": `Bearer resource_metadata="${resource}/.well-known/oauth-protected-resource"`,
+      })
+    return mcp(req, res, (method, params) => {
+      assert.ok(params._meta[prefix + "clientCapabilities"].extensions[authExtensions["enterprise-auth"]])
+      if (method === "server/discover") return discovery({ [authExtensions["enterprise-auth"]]: {} })
+      if (method === "tools/list") return { tools: [{ name: "hello", inputSchema: { type: "object" } }] }
+      if (method === "tools/call") return { content: [{ type: "text", text: "hello" }] }
+    })
+  })
+  resource = resourceServer
+
+  const old = ["TEST_SSO_CLIENT_SECRET", "TEST_SSO_RESOURCE_SECRET"].map((key) => process.env[key])
+  process.env.TEST_SSO_CLIENT_SECRET = randomBytes(24).toString("base64")
+  process.env.TEST_SSO_RESOURCE_SECRET = randomBytes(24).toString("base64")
+  t.after(() => {
+    ;["TEST_SSO_CLIENT_SECRET", "TEST_SSO_RESOURCE_SECRET"].forEach((key, index) => {
+      const value = old[index]
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    })
+  })
+
+  const config: Enterprise = {
+    type: "enterprise-auth",
+    issuer: auth,
+    clientId: "resource-client",
+    secretEnv: "TEST_SSO_RESOURCE_SECRET",
+    idpTokenEndpoint: `${idp}/token`,
+    idpClientId: "sso-client",
+    idpSecretEnv: "TEST_SSO_CLIENT_SECRET",
+    idpLogin: { issuer: idp, scope: "openid offline_access" },
+  }
+  const identity = interactiveIdentity(config, {
+    open: async (url) => {
+      const response = await fetch(url)
+      assert.equal(response.status, 200)
+    },
+  })
+  assert.ok(await identity())
+
+  const client = await stdio(t, distFile("proxy.js"), "OPENCODE_MCP_AUTH_CONFIG", {
+    url: `${resource}/mcp`,
+    auth: config,
+  })
+  assert.deepEqual(
+    (await client.listTools()).tools.map(({ name }) => name),
+    ["hello"],
+  )
+  assert.deepEqual((await client.callTool({ name: "hello", arguments: {} })).content, [
+    { type: "text", text: "hello" },
+  ])
 })

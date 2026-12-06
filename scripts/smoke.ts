@@ -47,7 +47,7 @@ try {
   }
 
   // Avoid competing with headless Chromium and multiple sidecars on small runners.
-  await $`node --experimental-strip-types --test --test-concurrency=1 test/apps-browser.test.ts test/apps.test.ts test/auth.test.ts test/events.test.ts test/opencode.test.ts test/server-cards.test.ts test/tasks.test.ts`.env(
+  await $`node --experimental-strip-types --test --test-concurrency=1 test/apps-browser.test.ts test/apps.test.ts test/auth-sso.test.ts test/auth.test.ts test/events.test.ts test/opencode.test.ts test/server-cards.test.ts test/tasks.test.ts test/version.test.ts`.env(
     env,
   )
   console.log("Smoke passed: server and Desktop entries resolved from the packed npm package.")
