@@ -122,7 +122,23 @@ Enterprise grant (`options.enterprise-auth`):
 }
 ```
 
-Your SSO login agent supplies the OIDC ID token. The file is reread for each exchange; `idTokenEnv` is an alternative. Omit `idpSecretEnv` for a public IdP client. The resource authorization server must support the JWT bearer grant and publish protected resource metadata. The resource token endpoint must share the configured issuer's origin. This plugin does not enroll a user with an IdP or perform an interactive SAML login.
+Your SSO login agent supplies the OIDC ID token. The file is reread for each exchange; `idTokenEnv` is an alternative. Omit `idpSecretEnv` for a public IdP client. The resource authorization server must support the JWT bearer grant and publish protected resource metadata. The resource token endpoint must share the configured issuer's origin.
+
+For a browser sign-in handled by the plugin, replace the ID token source with `idpLogin`:
+
+```jsonc
+{
+  "idpTokenEndpoint": "https://sso.example.com/oauth/token",
+  "idpClientId": "opencode-sso-client",
+  "idpSecretEnv": "SSO_CLIENT_SECRET",
+  "idpLogin": {
+    "issuer": "https://sso.example.com",
+    "scope": "openid offline_access",
+  },
+}
+```
+
+The first exchange opens the IdP's OpenID Connect authorization page and receives the code on an HTTP loopback redirect. Configure `idpLogin.redirectUri` when the IdP requires an exact pre-registered URI. ID and refresh tokens are cached under the user cache directory (`$XDG_CACHE_HOME/opencode-mcp-extensions`, or the platform equivalent) with owner-only permissions; later connections refresh silently. The scope must include `openid`, and `offline_access` enables refresh tokens. This signs in an existing IdP account; it does not create IdP accounts or register the IdP client. A direct SAML login is not implemented: use an OIDC broker (for example Keycloak or an enterprise sign-in service) in front of a SAML-only IdP, or keep using your SSO login agent.
 
 ### Tasks and Apps
 
