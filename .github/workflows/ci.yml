@@ -61,8 +61,8 @@ jobs:
       - run: bun run build
       - name: Run unit and integration tests
         run:
-          node --experimental-strip-types --test test/apps.test.ts test/auth-sso.test.ts test/auth.test.ts
-          test/events.test.ts test/server-cards.test.ts test/tasks.test.ts test/version.test.ts
+          node --experimental-strip-types --test test/apps.test.ts test/auth-saml.test.ts test/auth-sso.test.ts
+          test/auth.test.ts test/events.test.ts test/server-cards.test.ts test/tasks.test.ts test/version.test.ts
 
   verify-keychain:
     name: Verify OS keychain (${{ matrix.os }})
