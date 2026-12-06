@@ -23,6 +23,7 @@ const stored = S.Struct({
   csp: S.optionalKey(S.JsonObject),
   sessionID: S.String,
   binding: S.String,
+  createdAt: S.optionalKey(S.Number),
 })
 
 async function readView(client: Client, uri: string, origins: readonly string[], signal: AbortSignal) {
@@ -73,10 +74,32 @@ export default {
       }
       return record
     }
-    await ctx.rpc.register(Apps, {
+    const apps = await ctx.rpc.register(Apps, {
       view: async (input) => {
         const { html, args, result, server, tool, csp } = await viewRecord(input as ViewKey)
         return { html, args, result, title: `${server}: ${tool}`, csp: allowedCsp(csp, origins) }
+      },
+      views: async (input) => {
+        const { sessionID } = input as { sessionID: string }
+        const views: { handle: string; title: string; createdAt: number }[] = []
+        let after: string | undefined
+        let scanned = 0
+        do {
+          const page = await ctx.storage.scan({ prefix, after, limit: 100 })
+          for (const { key, value } of page.entries) {
+            scanned += 1
+            if (scanned > 2000) break
+            if (!S.is(stored)(value) || value.sessionID !== sessionID) continue
+            if (fingerprint(pool.config(value.server)) !== value.binding) continue
+            views.push({
+              handle: key.slice(prefix.length),
+              title: `${value.server}: ${value.tool}`,
+              createdAt: value.createdAt ?? 0,
+            })
+          }
+          after = page.next
+        } while (after && scanned <= 2000)
+        return { views: views.sort((a, b) => b.createdAt - a.createdAt).slice(0, 50) }
       },
       tools: async (input, { signal }) => {
         const record = await viewRecord(input as ViewKey)
@@ -151,8 +174,10 @@ export default {
               ...view,
               sessionID: call.sessionID,
               binding: fingerprint(pool.config(server)),
+              createdAt: Date.now(),
             }),
           )
+          void apps.events.emit("changed", { sessionID: call.sessionID }).catch(() => {})
           return { content: `\`\`\`mcp-app\n${handle}\n\`\`\`\n\n${text}` }
         },
       })

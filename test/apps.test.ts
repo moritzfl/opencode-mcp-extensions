@@ -104,6 +104,12 @@ test("Apps: server metadata, HTML, private result, visibility and session-bound 
   const content = await ctx.run("mcp_apps_open", { server: "charts", tool: "chart", arguments: {} })
   assert.ok(!content.includes("app-only-result"))
   const key = { handle: content.split("```mcp-app\n")[1].split("\n")[0], sessionID: call.sessionID }
+  const listed = await ctx.rpc<{ views: { handle: string; title: string }[] }>("views", { sessionID: call.sessionID })
+  assert.deepEqual(
+    listed.views.map(({ handle, title }) => ({ handle, title })),
+    [{ handle: key.handle, title: "charts: chart" }],
+  )
+  assert.deepEqual(await ctx.rpc("views", { sessionID: "ses_other" }), { views: [] })
   const view = await ctx.rpc<AppView>("view", key)
   assert.equal(view.result._meta?.privateValue, "app-only-result")
   assert.match(view.html, /Chart/)

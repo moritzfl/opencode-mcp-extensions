@@ -22,6 +22,7 @@ const jsonObject = { type: "object" } as const
 function shape<const T extends Record<string, object>>(properties: T) {
   return { type: "object", properties, required: Object.keys(properties), additionalProperties: false } as const
 }
+const session = shape({ sessionID: { type: "string" } })
 // Portable contract shared by the server and Desktop's restricted GUI loader.
 export const Apps = {
   id: "mcp-apps",
@@ -38,6 +39,10 @@ export const Apps = {
     },
     call: { input: shape({ ...fields, name: { type: "string" }, arguments: jsonObject }), output: jsonObject },
     tools: { input: shape(fields), output: shape({ tools: { type: "array", items: jsonObject } }) },
+    views: {
+      input: session,
+      output: shape({ views: { type: "array", items: jsonObject } }),
+    },
   },
-  events: {},
+  events: { changed: { schema: session } },
 } as const
