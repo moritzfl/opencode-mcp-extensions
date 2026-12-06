@@ -51,6 +51,7 @@ export const login = S.Struct({
   mode: S.optionalKey(S.Literals(["browser", "device", "saml"])),
   cache: S.optionalKey(S.Literals(["auto", "keychain", "file"])),
   entryPoint: S.optionalKey(address),
+  idpEntityId: S.optionalKey(text),
   certificate: S.optionalKey(text),
   certificateFile: S.optionalKey(text),
   decryptionKeyEnv: S.optionalKey(envName),

@@ -191,6 +191,7 @@ For a SAML-only IdP, use the browser POST flow:
     "mode": "saml",
     "issuer": "https://idp.example.com",
     "entryPoint": "https://idp.example.com/saml/sso",
+    "idpEntityId": "https://idp.example.com",
     "certificateFile": "/absolute/path/idp-signing-cert.pem",
     "spEntityId": "https://opencode.example.com/mcp-saml",
     "acsUrl": "http://127.0.0.1:53682/saml/acs",

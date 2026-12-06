@@ -26,8 +26,9 @@ refresh token is the durable session handle.
 }
 ```
 
-`acsUrl` must be HTTP on a loopback address. Use a fixed port if the IdP requires an exact ACS URL. The IdP client still
-needs `idpTokenEndpoint`, `idpClientId` and optionally `idpSecretEnv`.
+Use `idpEntityId` when the assertion issuer is not the same as the configured issuer URL (for example a URN). `acsUrl`
+must be HTTP on a loopback address. Use a fixed port if the IdP requires an exact ACS URL. The IdP client still needs
+`idpTokenEndpoint`, `idpClientId` and optionally `idpSecretEnv`.
 
 `wantAssertionsSigned` defaults to `true`. Setting it to `false` requires `wantAuthnResponseSigned: true`.
 `validateInResponseTo` defaults to `always`; relax it only when the IdP cannot preserve the AuthnRequest ID. Encrypted
