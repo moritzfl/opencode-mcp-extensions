@@ -4,7 +4,7 @@
     "OpenCode development": {
       "repo": "anomalyco/opencode",
       "ref": "dev",
-      "commit": "2909c664d613ac96376d6712e7ecae053e96129e",
+      "commit": "70d9ee5f7a5d24dce63e8126c127a82f396f268a",
       "facts": {
         "MCP dependency: @modelcontextprotocol/client": "2.4.0",
         "MCP dependency: @modelcontextprotocol/core": "2.4.0",
@@ -32,7 +32,7 @@
         "packages/core/src/mcp/connection.ts": "48ea02d9bbf10d508471889b1f3a548030667424",
         "packages/core/src/mcp/errors.ts": "33ed581cb0388fa02e977488222258a4b31f866e",
         "packages/core/src/mcp/event-stream.ts": "b1bf84b90d4fc1d11e1fe3c377f281132822fa12",
-        "packages/core/src/mcp/index.ts": "76eef0e84d1c3eedd5704bf54c5a10b1eaa40092",
+        "packages/core/src/mcp/index.ts": "cb3c70e11872346a06ef486e5383594987786dab",
         "packages/core/src/mcp/instructions.ts": "0c5733c033591db512b65bb7035f5955835a6a78",
         "packages/core/src/mcp/lifecycle.ts": "d8426bd6dba4dd6291b43a83854a3af0815f61cb",
         "packages/core/src/mcp/oauth.ts": "949a591061a912094d3cb509f884fc192e625939",
@@ -40,7 +40,7 @@
         "packages/core/src/mcp/resilience.ts": "1a24fecbcd974b6beebaa9f38b55aeca33ff7e41",
         "packages/core/src/mcp/socket-client.ts": "a7f07bb64f289d4afb77cb5060490a02f690ec0f",
         "packages/core/src/mcp/stdio.ts": "11e1717f78f25d0181ab7ff87495e2fa613930af",
-        "packages/core/src/mcp/target.ts": "f7c7f0629e3c8cd9b3e716962394da40c974eaaf",
+        "packages/core/src/mcp/target.ts": "dba504efe0edc65de710f1b20480af61953305bd",
         "packages/core/src/plugin/mcp-codemode-defaults.ts": "b5575020d072b0f82f30c05735f6796348c251dc",
         "packages/core/src/plugin/mcp-skill.ts": "410ea874ca5eb9c56130ee63b82ea4d81a5de619",
         "packages/core/src/tool/plugin/mcp-events.ts": "8124e0c273b58c78ef9a3bfff2f00e0fffdd1735",
