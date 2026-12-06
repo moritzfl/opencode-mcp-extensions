@@ -67,5 +67,5 @@ avoid writing the user's main database, but it still needs that library and a co
 
 - Unit tests cover encrypted read/write, plaintext migration, and logout.
 - A native keychain probe was run on macOS: set, get, delete, and missing-entry behavior.
-- CI runs the Node floor and the packaged tarball. Windows and Linux Secret Service need dedicated runners before a
-  release that advertises `keychain` as the default.
+- CI runs the Node floor and the packaged tarball. Dedicated macOS, Windows and Linux Secret Service jobs exercise the
+  real keychain before a release that advertises `keychain` as the default.
