@@ -172,7 +172,8 @@ tokens. This signs in an existing IdP account; it does not create IdP accounts o
 `acrValues`, `loginHint`, `prompt` and `maxAge` in `idpLogin` when the IdP needs a specific authentication context or
 account hint. Set `"mode": "device"` for headless or SSH hosts; the plugin prints the verification URL and code and
 polls the token endpoint. A direct SAML login is not implemented: use an OIDC broker (for example Keycloak or an
-enterprise sign-in service) in front of a SAML-only IdP, or keep using your SSO login agent.
+enterprise sign-in service) in front of a SAML-only IdP, or keep using your SSO login agent. See
+[the direct SAML decision gate](docs/direct-saml.md) before planning a native SAML SP.
 
 Use `/mcp-sso-login [server]` to start the browser sign-in before opening a session, `/mcp-sso-logout [server]` to
 remove the cached identity, and `/mcp-status probe` to check the connection. The server name can be omitted when only
