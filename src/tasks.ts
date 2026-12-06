@@ -50,6 +50,9 @@ type TaskWatch = {
   forms?: NonNullable<ReturnType<typeof taskForm>>[]
   answered: Set<string>
   submitting: Map<string, Promise<void>>
+  status: string
+  statusMessage?: string
+  cancellationRequested?: boolean
 }
 const handleInput = input<{ handle: string }>({ handle: { type: "string", format: "uuid" } })
 const requestMeta = (sessionID: string) => ({ "ai.opencode/sessionID": sessionID })
@@ -103,6 +106,27 @@ export default {
         await respond(await check(handle, { sessionID }), prompt.key, reply, formID)
         return {}
       },
+      async list(input) {
+        const { sessionID } = input as { sessionID: string }
+        return asJson({
+          tasks: [...running.values()]
+            .filter(({ task }) => task.record.sessionID === sessionID)
+            .map(({ task }) => ({
+              handle: task.record.handle,
+              server: task.record.server,
+              tool: task.record.tool,
+              status: task.cancellationRequested ? "cancellation_requested" : task.status,
+              ...(task.statusMessage ? { statusMessage: task.statusMessage } : {}),
+              forms: task.forms?.length ?? 0,
+              ...(task.cancellationRequested ? { cancellationRequested: true } : {}),
+            })),
+        })
+      },
+      async cancel(input) {
+        const { sessionID, handle } = input as { sessionID: string; handle: string }
+        await cancelTask(await check(handle, { sessionID }))
+        return {}
+      },
     })
     function setForms(task: TaskWatch, next: NonNullable<TaskWatch["forms"]>) {
       const prev = task.forms
@@ -146,6 +170,14 @@ export default {
       const state = await rpc(record, "tasks/get", GetTaskResultV2Schema, {}, signal)
       if (state.taskId !== record.taskId) throw new Error("MCP server returned a different task ID.")
       return state
+    }
+    async function cancelTask(record: TaskRecord) {
+      await rpc(record, "tasks/cancel", CancelTaskResultV2Schema, {}, pool.signal)
+      const task = running.get(record.handle)?.task
+      if (task) {
+        task.cancellationRequested = true
+        void forms.events.emit("changed", { sessionID: record.sessionID }).catch(() => {})
+      }
     }
     function report(state: DetailedTaskV2, record: TaskRecord) {
       if (state.status === "completed") return visibleResult(state.result)
@@ -221,6 +253,15 @@ export default {
         try {
           const state = await snapshot(record, pool.signal)
           delay = waitTime(state.pollIntervalMs ?? record.pollIntervalMs)
+          const status =
+            task.cancellationRequested && !["completed", "failed", "cancelled"].includes(state.status)
+              ? "cancellation_requested"
+              : state.status
+          if (task.status !== status || task.statusMessage !== state.statusMessage) {
+            task.status = status
+            task.statusMessage = state.statusMessage
+            void forms.events.emit("changed", { sessionID: record.sessionID }).catch(() => {})
+          }
           setForms(
             task,
             state.status === "input_required"
@@ -266,9 +307,9 @@ export default {
         }
       }
     }
-    function watch(record: TaskRecord) {
+    function watch(record: TaskRecord, status = "working", statusMessage?: string) {
       if (!running.has(record.handle)) {
-        const task: TaskWatch = { record, answered: new Set(), submitting: new Map() }
+        const task: TaskWatch = { record, answered: new Set(), submitting: new Map(), status, statusMessage }
         const done = follow(task)
           .catch((error) => {
             if (!pool.signal.aborted) console.error(`MCP task ${record.handle}: ${message(error)}`)
@@ -276,6 +317,7 @@ export default {
           .finally(() => {
             running.delete(record.handle)
             setForms(task, [])
+            void forms.events.emit("changed", { sessionID: record.sessionID }).catch(() => {})
           })
         running.set(record.handle, { task, done })
       }
@@ -341,7 +383,8 @@ export default {
             pollIntervalMs: result.pollIntervalMs ?? 3000,
           }
           await ctx.storage.set(storeKey(record.handle), asJson(record))
-          watch(record)
+          watch(record, result.status)
+          void forms.events.emit("changed", { sessionID: record.sessionID }).catch(() => {})
           return { content: JSON.stringify({ handle: record.handle, status: result.status }) }
         },
       )
@@ -356,7 +399,7 @@ export default {
         },
       )
       add("cancel", "Request cooperative cancellation of a task.", handleInput, async ({ handle }, call) => {
-        await rpc(await check(handle, call), "tasks/cancel", CancelTaskResultV2Schema, {}, call.signal)
+        await cancelTask(await check(handle, call))
         return { content: "Cancellation requested." }
       })
     })

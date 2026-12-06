@@ -44,6 +44,17 @@ test("durable task: detach, restore, human input, completion and session isolati
   const first = context(options, store),
     stop = await first.load()
   const { handle } = JSON.parse(await first.run("mcp_task_start", { server: "review", tool: "report", arguments: {} }))
+  const listed = await first.rpc<{ tasks: { handle: string; status: string; server: string; tool: string }[] }>(
+    "list",
+    {
+      sessionID: "ses_fixture",
+    },
+  )
+  assert.deepEqual(
+    listed.tasks.map(({ handle: value, status, server, tool }) => ({ value, status, server, tool })),
+    [{ value: handle, status: "working", server: "review", tool: "report" }],
+  )
+  assert.deepEqual(await first.rpc("list", { sessionID: "ses_other" }), { tasks: [] })
   await stop()
   const polls = () => methods.filter((x) => x === "tasks/get").length
   const second = context(options, store)

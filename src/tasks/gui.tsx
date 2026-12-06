@@ -1,10 +1,114 @@
-import { createEffect, createMemo, onCleanup } from "solid-js"
-import { Plugin, Style } from "@opencode/plugin/gui"
+import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
+import { Command, MenuItem, Panel, Plugin, Style, type PanelProps } from "@opencode/plugin/gui"
 import { object } from "../shared/types.ts"
 import { questionAnswer, questionForm } from "./choices.ts"
-import { FORM_SOURCE, TaskForms, type PendingForms, type TaskForm } from "./rpc.ts"
+import { FORM_SOURCE, TaskForms, type PendingForms, type TaskForm, type TaskSummary } from "./rpc.ts"
 
 const questionDock = '[data-component="session-question-dock"]'
+
+function focusQuestion() {
+  const dock = document.querySelector(questionDock)
+  if (!(dock instanceof HTMLElement)) return
+  dock.scrollIntoView({ block: "center" })
+  const target = dock.querySelector<HTMLElement>(
+    '[data-slot="question-option"], button, input, textarea, select, [tabindex]',
+  )
+  target?.focus()
+}
+
+function TasksPanel(props: PanelProps) {
+  const [tasks, setTasks] = createSignal<TaskSummary[]>([])
+  const [error, setError] = createSignal("")
+  const [busy, setBusy] = createSignal("")
+  createEffect(() => {
+    const session = props.session
+    const location = session.location
+    if (!location) return
+    const rpc = session.server.client.rpc(TaskForms)
+    const controller = new AbortController()
+    const options = { location, signal: controller.signal }
+    async function refresh() {
+      try {
+        const result = (await rpc.list({ sessionID: session.id }, options)) as { tasks: TaskSummary[] }
+        if (controller.signal.aborted) return
+        setTasks(result.tasks)
+        setError("")
+      } catch (cause) {
+        if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause))
+      }
+    }
+    void refresh()
+    const timer = setInterval(() => void refresh(), 5000)
+    const off = rpc.events.on("changed", ({ data }) => {
+      if ((data as { sessionID?: string }).sessionID === session.id) void refresh()
+    })
+    onCleanup(() => {
+      controller.abort()
+      clearInterval(timer)
+      off()
+    })
+  })
+  const cancel = async (handle: string) => {
+    const session = props.session
+    const location = session.location
+    if (!location) return
+    setBusy(handle)
+    try {
+      await session.server.client.rpc(TaskForms).cancel({ sessionID: session.id, handle }, { location })
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      setBusy("")
+    }
+  }
+  return (
+    <div style="display:flex;flex-direction:column;gap:8px;height:100%;min-height:0">
+      <Show when={error()}>
+        <p role="status">{error()}</p>
+      </Show>
+      <Show when={tasks().length} fallback={<p style="padding:12px;opacity:.7">No MCP tasks in this session.</p>}>
+        <For each={tasks()}>
+          {(task) => {
+            const terminal = () => ["completed", "failed", "cancelled"].includes(task.status)
+            const label = () =>
+              task.cancellationRequested ? "Cancellation requested" : task.status.replaceAll("_", " ")
+            return (
+              <div style="display:flex;flex-direction:column;gap:4px;padding:8px;border:1px solid color-mix(in srgb,currentColor 15%,transparent);border-radius:8px">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+                  <strong>
+                    {task.server}: {task.tool}
+                  </strong>
+                  <span style="opacity:.65;text-transform:capitalize">{label()}</span>
+                </div>
+                <Show when={task.statusMessage}>
+                  <p style="margin:0;opacity:.75">{task.statusMessage}</p>
+                </Show>
+                <div style="display:flex;gap:6px;margin-top:4px">
+                  <button
+                    type="button"
+                    disabled={!task.forms}
+                    onClick={focusQuestion}
+                    style="padding:3px 8px;cursor:pointer"
+                  >
+                    Answer{task.forms ? ` (${task.forms})` : ""}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={terminal() || task.cancellationRequested || busy() === task.handle}
+                    onClick={() => void cancel(task.handle)}
+                    style="padding:3px 8px;cursor:pointer"
+                  >
+                    {task.cancellationRequested ? "Cancellation requested" : "Request cancellation"}
+                  </button>
+                </div>
+              </div>
+            )
+          }}
+        </For>
+      </Show>
+    </div>
+  )
+}
 
 export default Plugin.define({
   i18n: {
@@ -12,6 +116,31 @@ export default Plugin.define({
     de: { "tasks.yes": "Ja", "tasks.no": "Nein" },
   },
   setup(ctx) {
+    const openPanel = () => {
+      const session = ctx.sessions.current()
+      if (session) ctx.layout.open(`${ctx.id}:tasks`, session)
+    }
+    ctx.add(Command, {
+      id: "tasks.open",
+      title: "Open MCP Tasks",
+      description: "Show running tasks and their pending questions.",
+      keywords: "mcp task panel background",
+      run: openPanel,
+    })
+    ctx.add(MenuItem, {
+      menu: "session.panel",
+      id: "tasks.open",
+      title: "MCP Tasks",
+      icon: "task",
+      run: openPanel,
+    })
+    ctx.add(Panel, {
+      id: "tasks",
+      region: "side",
+      width: 380,
+      list: ({ open }) => (open.includes("tasks") ? [{ id: "tasks", title: "MCP Tasks", icon: "task" }] : []),
+      render: (props) => <TasksPanel {...props} />,
+    })
     const closedGroup = createMemo(() => {
       const session = ctx.sessions.current()
       if (!session) return
