@@ -172,6 +172,10 @@ tokens. This signs in an existing IdP account; it does not create IdP accounts o
 login is not implemented: use an OIDC broker (for example Keycloak or an enterprise sign-in service) in front of a
 SAML-only IdP, or keep using your SSO login agent.
 
+Use `/mcp-sso-login [server]` to start the browser sign-in before opening a session, `/mcp-sso-logout [server]` to
+remove the cached identity, and `/mcp-status probe` to check the connection. The server name can be omitted when only
+one enterprise server is configured.
+
 ### Tasks and Apps
 
 These extensions own their upstream connections. Set `options.tasks.servers` or `options.apps.servers`. Supported

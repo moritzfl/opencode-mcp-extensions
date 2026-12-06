@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   cached with owner-only permissions and refreshed silently; `idTokenFile` and `idTokenEnv` still work.
 - Check extension load state, credential sources, SSO cache status and live MCP connections with `mcp_extensions_status`
   or `/mcp-status [probe]`.
+- Start an enterprise SSO sign-in with `/mcp-sso-login` and remove the cached identity with `/mcp-sso-logout`.
 
 ### Fixed
 
