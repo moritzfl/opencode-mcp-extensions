@@ -4,10 +4,21 @@ import type { AppView } from "../src/apps/rpc.ts"
 import { call, context, discovery, http, mcp, prefix } from "./helpers.ts"
 import { allowedCsp, policy } from "../src/apps/csp.ts"
 
-test("the suite reports unknown extensions and invalid options", async () => {
+test("the suite reports unknown extensions and invalid options", async (t) => {
   await assert.rejects(context({ app: {} }).load(), /Unknown MCP extension "app"/)
   await assert.rejects(context({ apps: true }).load(), /MCP extension "apps" options must be an object or false/)
-  await assert.rejects(context({ apps: { servers: [] } }).load(), /MCP extension "apps" failed to load/)
+  const ctx = context({ apps: { servers: [] }, tasks: {} })
+  t.after(await ctx.load())
+  const status = JSON.parse(await ctx.run("mcp_extensions_status", {})) as {
+    loaded: string[]
+    failed: { extension: string; error: string }[]
+  }
+  assert.ok(status.loaded.includes("tasks"))
+  assert.deepEqual(
+    status.failed.map(({ extension }) => extension),
+    ["apps"],
+  )
+  assert.match(status.failed[0].error, /Expected (?:an array|object)/)
 })
 
 test("App network policy intersects the resource declaration and configured exact HTTPS origins", () => {
