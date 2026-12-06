@@ -18,6 +18,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Support the OIDC device authorization flow for headless and SSH hosts with `idpLogin.mode: "device"`.
 - Protect the enterprise SSO cache with a key in the OS keychain and AES-256-GCM encryption. `idpLogin.cache` can
   require the keychain or keep the legacy file; Linux prefers Secret Service and KeePassXC can supply it.
+- Reopen recent App views from the **MCP Apps** side panel even when the assistant omits the `mcp-app` fence.
+- Show running tasks in the **MCP Tasks** side panel with question focus and cooperative cancellation state.
+- Report upstream event types and delivery modes from `/mcp-status probe`.
 
 ### Fixed
 

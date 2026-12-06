@@ -202,6 +202,8 @@ second connection.
 result or saves a task handle. The plugin polls at the server's suggested interval and sends completion or input
 requests to the originating OpenCode session. `mcp_task_status` and `mcp_task_cancel` take the handle. OpenCode must
 have the location loaded to poll; stored tasks resume when it loads again. An upstream TTL can expire during downtime.
+Use **Open MCP Tasks** in the command palette or the **+** panel menu to see running tasks. **Answer** focuses the
+matching question; **Request cancellation** stays visible until the server reports a terminal state.
 
 Open the originating session in Desktop to answer. A single Yes/No field or a closed list of two to five options uses
 OpenCode's numbered Question panel. Select a row and click **Submit**. **No** answers the question; **Dismiss** cancels
@@ -243,10 +245,11 @@ creation is reported to the caller.
 **Apps:** `mcp_apps_list` shows model-visible App tools and `mcp_apps_open` calls one. To see the interactive view, have
 the assistant include the returned `mcp-app` fenced block verbatim in its reply. OpenCode Desktop renders that block in
 the conversation; the generic tool row does not display the interactive view. TUI and standalone web users can ask for
-the text summary. The view receives the original input and private result metadata. Calls from the view are restricted
-to app-visible tools on the originating server and checked against the session's normal tool permissions. Views run in
-an opaque-origin iframe behind a separate sandbox proxy. Bundled scripts, styles and data assets work by default. For
-external assets or APIs, set `options.apps.allowedOrigins` to exact HTTPS origins, e.g.
+the text summary. If the model omits the fence, use **Open MCP Apps** in the command palette or the **+** panel menu to
+reopen recent views from the session. The view receives the original input and private result metadata. Calls from the
+view are restricted to app-visible tools on the originating server and checked against the session's normal tool
+permissions. Views run in an opaque-origin iframe behind a separate sandbox proxy. Bundled scripts, styles and data
+assets work by default. For external assets or APIs, set `options.apps.allowedOrigins` to exact HTTPS origins, e.g.
 `["https://assets.example.com"]`; only origins also requested by the resource's CSP are granted. Device permissions and
 host navigation are disabled.
 
@@ -266,7 +269,8 @@ host navigation are disabled.
 Under `options.events`, give the adapter its own native MCP server name and use that name in OpenCode's **event**
 automation trigger. Its `events/list` offers the supported upstream types as push; existing automations handle delivery,
 cursor persistence and resumption. The adapter registers no event-triggered action on installation. Use the upstream
-server directly for push-only event types.
+server directly for push-only event types. `/mcp-status probe` connects to each upstream and reports its event types and
+delivery modes.
 
 ```jsonc
 {
