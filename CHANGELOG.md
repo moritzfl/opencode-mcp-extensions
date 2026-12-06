@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Sign in to Enterprise-Managed Authorization with a browser-based OpenID Connect login. ID and refresh tokens are cached with owner-only permissions and refreshed silently; `idTokenFile` and `idTokenEnv` still work.
+
 ## [0.2.1] - 2026-12-04
 
 ### Fixed

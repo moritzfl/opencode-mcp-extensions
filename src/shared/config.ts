@@ -39,6 +39,20 @@ export const credentials = S.Struct({
 }).check(
   S.makeFilter((v) => Boolean(v.secretEnv) !== Boolean(v.privateKeyEnv) || "Set either secretEnv or privateKeyEnv."),
 )
+export const login = S.Struct({
+  issuer: address,
+  scope: S.optionalKey(S.String),
+  redirectUri: S.optionalKey(address),
+}).check(
+  S.makeFilter((v) => {
+    if (!v.redirectUri) return true
+    const url = new URL(v.redirectUri)
+    return (
+      (url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) ||
+      "Use an HTTP loopback redirect URI."
+    )
+  }),
+)
 export const enterprise = S.Struct({
   type: S.Literal("enterprise-auth"),
   ...common,
@@ -48,8 +62,13 @@ export const enterprise = S.Struct({
   idpSecretEnv: S.optionalKey(envName),
   idTokenFile: S.optionalKey(text),
   idTokenEnv: S.optionalKey(envName),
+  idpLogin: S.optionalKey(login),
 }).check(
-  S.makeFilter((v) => Boolean(v.idTokenFile) !== Boolean(v.idTokenEnv) || "Set either idTokenFile or idTokenEnv."),
+  S.makeFilter(
+    (v) =>
+      Number(Boolean(v.idTokenFile)) + Number(Boolean(v.idTokenEnv)) + Number(Boolean(v.idpLogin)) === 1 ||
+      "Set exactly one of idTokenFile, idTokenEnv or idpLogin.",
+  ),
 )
 export const auth = S.Union([credentials, enterprise])
 export const remote = S.Struct({
@@ -67,6 +86,8 @@ export const servers = S.Record(serverName, S.Union([remote, local]))
 export type Servers = typeof servers.Type
 export type Remote = typeof remote.Type
 export type Auth = typeof auth.Type
+export type Enterprise = typeof enterprise.Type
+export type Login = typeof login.Type
 export const strict = { onExcessProperty: "error" } as const
 
 export function env(name: string) {

@@ -7,26 +7,33 @@ import {
   StreamableHTTPClientTransport,
   type FetchLike,
 } from "@modelcontextprotocol/client"
-import { endpoint, env, type Auth, type Remote } from "../shared/config.ts"
+import { endpoint, env, type Auth, type Enterprise, type Remote } from "../shared/config.ts"
+import { interactiveIdentity } from "./sso.ts"
 
 export const authExtensions = {
   "client-credentials": "io.modelcontextprotocol/oauth-client-credentials",
   "enterprise-auth": "io.modelcontextprotocol/enterprise-managed-authorization",
 }
 
+function staticIdentity(config: Enterprise) {
+  return async () => {
+    const idToken = config.idTokenFile ? (await readFile(config.idTokenFile, "utf8")).trim() : env(config.idTokenEnv!)
+    if (!idToken) throw new Error("No enterprise SSO identity assertion available.")
+    return idToken
+  }
+}
+
 function provider(config: Auth, fetchFn: FetchLike) {
   const common = { clientId: config.clientId, scope: config.scope, expectedIssuer: config.issuer }
   if (config.type === "enterprise-auth") {
+    const identity = config.idpLogin ? interactiveIdentity(config) : staticIdentity(config)
     return new CrossAppAccessProvider({
       ...common,
       clientSecret: env(config.secretEnv),
       async assertion({ authorizationServerUrl, resourceUrl, scope }) {
         if (new URL(authorizationServerUrl).href !== new URL(config.issuer).href)
           throw new Error("Unexpected MCP authorization server.")
-        const idToken = config.idTokenFile
-          ? (await readFile(config.idTokenFile, "utf8")).trim()
-          : env(config.idTokenEnv!)
-        if (!idToken) throw new Error("No enterprise SSO identity assertion available.")
+        const idToken = await identity()
         const grant = await requestJwtAuthorizationGrant({
           tokenEndpoint: config.idpTokenEndpoint,
           idToken,

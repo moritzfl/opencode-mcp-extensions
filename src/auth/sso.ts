@@ -1,0 +1,399 @@
+import { spawn } from "node:child_process"
+import { createHash, randomBytes } from "node:crypto"
+import { mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
+import { createServer } from "node:http"
+import { homedir } from "node:os"
+import { dirname, join } from "node:path"
+import { setTimeout as delay } from "node:timers/promises"
+import {
+  discoverAuthorizationServerMetadata,
+  exchangeAuthorization,
+  OAuthError,
+  OAuthErrorCode,
+  refreshAuthorization,
+  startAuthorization,
+  type AuthorizationServerMetadata,
+  type FetchLike,
+  type OAuthClientInformationMixed,
+  type OAuthTokens,
+} from "@modelcontextprotocol/client"
+import { endpoint, env, type Enterprise, type Login } from "../shared/config.ts"
+
+const LOGIN_TIMEOUT_MS = 5 * 60_000
+const EXPIRY_SKEW_SECONDS = 60
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"])
+
+type StoredTokens = OAuthTokens & { issuer?: string }
+type Cache = { version: 1; issuer: string; clientId: string; tokens?: StoredTokens }
+type Callback = { url: URL; wait(): Promise<{ code: string; iss?: string }>; close(): Promise<void> }
+type OpenBrowser = (url: URL) => void | Promise<void>
+
+export interface LoginOptions {
+  /** Test hook. The default opens the platform browser. */
+  open?: OpenBrowser
+  /** Test hook. The default is a user cache file keyed by issuer and client. */
+  cacheFile?: string
+  timeoutMs?: number
+}
+
+function scopes(login: Login) {
+  const values = new Set((login.scope ?? "openid offline_access").split(/\s+/).filter(Boolean))
+  values.add("openid")
+  return [...values].join(" ")
+}
+
+function cacheFile(login: Login, clientId: string) {
+  const directory =
+    process.env.XDG_CACHE_HOME ??
+    (process.platform === "win32"
+      ? (process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"))
+      : join(homedir(), ".cache"))
+  const key = createHash("sha256").update(`${login.issuer}\0${clientId}`).digest("hex").slice(0, 32)
+  return join(directory, "opencode-mcp-extensions", `sso-${key}.json`)
+}
+
+function openBrowser(url: URL) {
+  const [command, args] =
+    process.platform === "darwin"
+      ? ["open", [url.href]]
+      : process.platform === "win32"
+        ? ["rundll32", ["url.dll,FileProtocolHandler", url.href]]
+        : ["xdg-open", [url.href]]
+  try {
+    const child = spawn(command, args, { detached: true, stdio: "ignore" })
+    child.on("error", () => {})
+    child.unref()
+  } catch {
+    // The URL was already printed to stderr; the user can open it manually.
+  }
+}
+
+function allowedFetch(issuedBy: URL, tokenEndpoint: URL): FetchLike {
+  return (input, init = {}) => {
+    const target = endpoint(input instanceof Request ? input.url : input.toString())
+    if (target.origin !== issuedBy.origin && target.href !== tokenEndpoint.href)
+      throw new Error("The identity provider referenced an unconfigured origin.")
+    return fetch(input, { ...init, redirect: "error" })
+  }
+}
+
+async function callbackServer(requested: URL | undefined, state: string, timeoutMs: number): Promise<Callback> {
+  const configured = requested ?? new URL("http://127.0.0.1:0/callback")
+  if (configured.protocol !== "http:" || !LOOPBACK_HOSTS.has(configured.hostname))
+    throw new Error("The sign-in redirect must use an HTTP loopback address.")
+
+  let settle: ((value: { code: string; iss?: string }) => void) | undefined
+  let fail: ((error: Error) => void) | undefined
+  const result = new Promise<{ code: string; iss?: string }>((resolve, reject) => {
+    settle = resolve
+    fail = reject
+  })
+  const server = createServer((request, response) => {
+    const url = new URL(request.url ?? "/", "http://127.0.0.1")
+    if (request.method !== "GET" || url.pathname !== configured.pathname) {
+      response.writeHead(404, { "content-type": "text/plain; charset=utf-8" }).end("Not found.")
+      return
+    }
+    const error = url.searchParams.get("error")
+    if (error) {
+      response
+        .writeHead(400, { "content-type": "text/plain; charset=utf-8" })
+        .end("Sign-in failed. Return to OpenCode.")
+      fail?.(new Error(`The identity provider returned ${error}.`))
+      return
+    }
+    const code = url.searchParams.get("code")
+    const receivedState = url.searchParams.get("state")
+    if (!code || receivedState !== state) {
+      response.writeHead(400, { "content-type": "text/plain; charset=utf-8" }).end("Invalid sign-in response.")
+      fail?.(new Error("The identity provider returned an invalid sign-in response."))
+      return
+    }
+    response
+      .writeHead(200, { "content-type": "text/html; charset=utf-8" })
+      .end(
+        '<!doctype html><meta charset=utf-8><title>Signed in</title><body style="font-family:system-ui;margin:3rem"><h1>Signed in</h1><p>You can close this window and return to OpenCode.</p>',
+      )
+    const iss = url.searchParams.get("iss")
+    settle?.({ code, ...(iss ? { iss } : {}) })
+  })
+
+  server.listen(
+    Number(configured.port || 0),
+    configured.hostname === "localhost" ? "127.0.0.1" : configured.hostname.replace(/^\[|\]$/g, ""),
+  )
+  await new Promise<void>((resolve, reject) => {
+    server.once("listening", resolve)
+    server.once("error", reject)
+  })
+  const address = server.address()
+  if (!address || typeof address === "string") throw new Error("Could not start the sign-in callback server.")
+  const url = new URL(configured)
+  url.port = String(address.port)
+
+  const timer = setTimeout(() => fail?.(new Error("Timed out waiting for the identity provider sign-in.")), timeoutMs)
+  timer.unref()
+
+  return {
+    url,
+    wait: () => result,
+    close: async () => {
+      clearTimeout(timer)
+      server.closeAllConnections()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    },
+  }
+}
+
+function decodeClaims(token: string) {
+  const parts = token.split(".")
+  if (parts.length !== 3) throw new Error("The identity provider returned an unsupported ID token.")
+  try {
+    return JSON.parse(Buffer.from(parts[1]!, "base64url").toString("utf8")) as Record<string, unknown>
+  } catch {
+    throw new Error("The identity provider returned an invalid ID token.")
+  }
+}
+
+function audience(claims: Record<string, unknown>) {
+  const value = claims.aud
+  if (typeof value === "string") return [value]
+  if (Array.isArray(value)) return value.filter((item): item is string => typeof item === "string")
+  return []
+}
+
+function sameIssuer(actual: unknown, expected: string) {
+  return actual === expected || actual === expected.replace(/\/$/, "") || `${String(actual)}/` === expected
+}
+
+function idToken(tokens: StoredTokens | undefined, issuer: string, clientId: string, nonce?: string) {
+  const token = tokens?.id_token
+  if (!token) throw new Error("The identity provider returned no ID token. Request the openid scope.")
+  // OIDC Core 3.1.3.7 allows TLS server validation instead of an ID-token
+  // signature check when the token arrives directly from the token endpoint.
+  const claims = decodeClaims(token)
+  if (!sameIssuer(claims.iss, issuer)) throw new Error("The identity provider returned an ID token for another issuer.")
+  const values = audience(claims)
+  if (!values.includes(clientId)) throw new Error("The identity provider returned an ID token for another client.")
+  if (values.length > 1 && claims.azp !== clientId)
+    throw new Error("The identity provider returned an ID token authorized for another party.")
+  if (typeof claims.exp !== "number" || claims.exp <= Date.now() / 1000 + EXPIRY_SKEW_SECONDS)
+    throw new Error("The identity provider returned an expired ID token.")
+  if (nonce !== undefined && claims.nonce !== nonce)
+    throw new Error("The identity provider returned an ID token for another sign-in.")
+  return token
+}
+
+function validToken(tokens: StoredTokens | undefined, issuer: string, clientId: string) {
+  if (!tokens?.id_token) return
+  try {
+    return idToken(tokens, issuer, clientId)
+  } catch {
+    return
+  }
+}
+
+class TokenCache {
+  private readonly login: Login
+  private readonly clientId: string
+
+  constructor(login: Login, clientId: string) {
+    this.login = login
+    this.clientId = clientId
+  }
+
+  private paths(options: LoginOptions) {
+    const file = options.cacheFile ?? cacheFile(this.login, this.clientId)
+    return { file, lock: `${file}.lock` }
+  }
+
+  async read(options: LoginOptions): Promise<Cache | undefined> {
+    const { file } = this.paths(options)
+    try {
+      const value = JSON.parse(await readFile(file, "utf8")) as Cache
+      if (value.version !== 1 || value.issuer !== this.login.issuer || value.clientId !== this.clientId) return
+      return value
+    } catch {
+      return
+    }
+  }
+
+  async write(options: LoginOptions, tokens: StoredTokens | undefined) {
+    const { file } = this.paths(options)
+    await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+    const temporary = `${file}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`
+    await writeFile(
+      temporary,
+      JSON.stringify({ version: 1, issuer: this.login.issuer, clientId: this.clientId, tokens }, null, 2),
+      { mode: 0o600 },
+    )
+    await rename(temporary, file)
+  }
+
+  async exclusiveToken(options: LoginOptions, run: () => Promise<string>): Promise<string> {
+    const { lock } = this.paths(options)
+    const started = Date.now()
+    const timeout = options.timeoutMs ?? LOGIN_TIMEOUT_MS
+    for (;;) {
+      let handle
+      try {
+        handle = await open(lock, "wx", 0o600)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
+        const cached = await this.read(options)
+        const token = validToken(cached?.tokens, this.login.issuer, this.clientId)
+        if (token) return token
+        try {
+          const pid = Number((await readFile(lock, "utf8")).trim())
+          if (Number.isInteger(pid) && pid > 0) {
+            try {
+              process.kill(pid, 0)
+            } catch (probe) {
+              if ((probe as NodeJS.ErrnoException).code === "ESRCH") {
+                await rm(lock, { force: true })
+                continue
+              }
+            }
+          }
+        } catch {}
+        try {
+          const info = await stat(lock)
+          if (Date.now() - info.mtimeMs > timeout + 60_000) {
+            await rm(lock, { force: true })
+            continue
+          }
+        } catch {}
+        if (Date.now() - started > timeout + 60_000)
+          throw new Error("Timed out waiting for another OpenCode sign-in to finish.")
+        await delay(250)
+        continue
+      }
+      try {
+        await handle.writeFile(String(process.pid))
+        return await run()
+      } finally {
+        await handle.close()
+        await rm(lock, { force: true })
+      }
+    }
+  }
+}
+
+export function interactiveIdentity(config: Enterprise, options: LoginOptions = {}) {
+  const login = config.idpLogin
+  if (!login) throw new Error("Missing idpLogin configuration.")
+  const loginConfig = login
+  const secret = config.idpSecretEnv ? env(config.idpSecretEnv) : undefined
+  const client: OAuthClientInformationMixed = {
+    client_id: config.idpClientId,
+    ...(secret ? { client_secret: secret } : {}),
+  }
+  const issuer = endpoint(loginConfig.issuer)
+  const tokenEndpoint = endpoint(config.idpTokenEndpoint)
+  const fetchFn = allowedFetch(issuer, tokenEndpoint)
+  const cache = new TokenCache(loginConfig, config.idpClientId)
+  const timeout = options.timeoutMs ?? LOGIN_TIMEOUT_MS
+  const open = options.open ?? openBrowser
+  const scope = scopes(loginConfig)
+  let metadata: AuthorizationServerMetadata | undefined
+  let pending: Promise<string> | undefined
+
+  async function discover() {
+    if (metadata) return metadata
+    const found = await discoverAuthorizationServerMetadata(issuer, { fetchFn })
+    if (!found?.authorization_endpoint) throw new Error(`Could not discover OpenID Connect endpoints at ${issuer}.`)
+    metadata = { ...found, token_endpoint: tokenEndpoint.href }
+    return metadata
+  }
+
+  async function signIn(issuerMetadata: AuthorizationServerMetadata) {
+    const state = randomBytes(32).toString("base64url")
+    const nonce = randomBytes(32).toString("base64url")
+    const callback = await callbackServer(
+      loginConfig.redirectUri ? endpoint(loginConfig.redirectUri) : undefined,
+      state,
+      timeout,
+    )
+    try {
+      const { authorizationUrl, codeVerifier } = await startAuthorization(issuer, {
+        metadata: issuerMetadata,
+        clientInformation: client,
+        redirectUrl: callback.url,
+        scope,
+        state,
+      })
+      authorizationUrl.searchParams.set("nonce", nonce)
+      console.error(`Open this URL to sign in to ${issuer.href}:\n${authorizationUrl.href}`)
+      await open(authorizationUrl)
+      const result = await callback.wait()
+      const tokens = await exchangeAuthorization(issuer, {
+        metadata: issuerMetadata,
+        clientInformation: client,
+        authorizationCode: result.code,
+        iss: result.iss,
+        codeVerifier,
+        redirectUri: callback.url,
+        fetchFn,
+      })
+      return { tokens, nonce }
+    } finally {
+      await callback.close()
+    }
+  }
+
+  async function resolve(): Promise<string> {
+    const cached = await cache.read(options)
+    const current = validToken(cached?.tokens, issuer.href, config.idpClientId)
+    if (current) return current
+
+    return cache.exclusiveToken(options, async () => {
+      const latest = await cache.read(options)
+      const valid = validToken(latest?.tokens, issuer.href, config.idpClientId)
+      if (valid) return valid
+
+      const issuerMetadata = await discover()
+      if (latest?.tokens?.refresh_token) {
+        try {
+          const refreshed = await refreshAuthorization(issuer, {
+            metadata: issuerMetadata,
+            clientInformation: client,
+            refreshToken: latest.tokens.refresh_token,
+            scope,
+            fetchFn,
+          })
+          const tokens = {
+            ...latest.tokens,
+            ...refreshed,
+            refresh_token: refreshed.refresh_token ?? latest.tokens.refresh_token,
+            issuer: issuer.href,
+          }
+          const token = idToken(tokens, issuer.href, config.idpClientId)
+          await cache.write(options, tokens)
+          return token
+        } catch (error) {
+          if (!(
+            error instanceof OAuthError &&
+            (error.code === OAuthErrorCode.InvalidGrant ||
+              error.code === OAuthErrorCode.InvalidClient ||
+              error.code === OAuthErrorCode.UnauthorizedClient)
+          ))
+            throw error
+          console.error(`SSO token refresh failed; starting a new sign-in. ${String(error)}`)
+          await cache.write(options, undefined)
+        }
+      }
+
+      const { tokens, nonce } = await signIn(issuerMetadata)
+      const token = idToken(tokens, issuer.href, config.idpClientId, nonce)
+      await cache.write(options, { ...tokens, issuer: issuer.href })
+      return token
+    })
+  }
+
+  return async function identity() {
+    pending ??= resolve().finally(() => {
+      pending = undefined
+    })
+    return pending
+  }
+}
