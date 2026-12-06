@@ -63,3 +63,25 @@ jobs:
         run:
           node --experimental-strip-types --test test/apps.test.ts test/auth-sso.test.ts test/auth.test.ts
           test/events.test.ts test/server-cards.test.ts test/tasks.test.ts test/version.test.ts
+
+  verify-keychain:
+    name: Verify OS keychain (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      TEST_KEYCHAIN: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - run: node --experimental-strip-types --test test/keychain.test.ts
