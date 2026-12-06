@@ -86,6 +86,16 @@ export async function probeAuth(
           ready = false
           checks.push(check(extension, server, "identity", "error", "SSO sign-in required."))
         }
+        if (identity.storage === "file" && definition.auth.idpLogin?.cache !== "file" && identity.state !== "missing")
+          checks.push(
+            check(
+              extension,
+              server,
+              "storage",
+              "warn",
+              "The SSO cache is using the plaintext file fallback. Enable a persistent OS keychain or set idpLogin.cache explicitly.",
+            ),
+          )
       } catch (error) {
         ready = false
         checks.push(check(extension, server, "identity", "error", `SSO cache unavailable: ${message(error)}`))
