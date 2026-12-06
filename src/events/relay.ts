@@ -1,3 +1,5 @@
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
+import { dirname } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { fromJsonSchema, SERVER_INFO_META_KEY, SUBSCRIPTION_ID_META_KEY } from "@modelcontextprotocol/client"
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio"
@@ -26,7 +28,46 @@ const info = { name: "opencode-mcp-events", version: packageVersion }
 const pool = upstreams({ app: info }, { remote: config.upstream }, extension, {})
 const downstream = new StdioServerTransport()
 const running = new Map<number | string, AbortController>()
-const listener = config.webhook && (await receiver(config.webhook))
+const statusFile = process.env.OPENCODE_MCP_EVENTS_STATUS
+let statusWrite = Promise.resolve()
+
+function updateStatus(patch: Record<string, unknown>) {
+  if (!statusFile) return
+  statusWrite = statusWrite
+    .then(async () => {
+      let current: Record<string, unknown> = {}
+      try {
+        current = JSON.parse(await readFile(statusFile, "utf8")) as Record<string, unknown>
+      } catch {}
+      const value = { ...current, ...patch, updatedAt: new Date().toISOString() }
+      await mkdir(dirname(statusFile), { recursive: true, mode: 0o700 })
+      const temporary = `${statusFile}.${process.pid}.tmp`
+      await writeFile(temporary, JSON.stringify(value), { mode: 0o600 })
+      await rename(temporary, statusFile)
+    })
+    .catch(() => {})
+}
+
+void updateStatus({
+  startedAt: new Date().toISOString(),
+  upstream: config.upstream.url,
+  ...(config.webhook
+    ? { webhook: { state: "awaiting", port: config.webhook.port, publicBase: config.webhook.publicBase } }
+    : {}),
+})
+const listener =
+  config.webhook &&
+  (await receiver(config.webhook, {
+    onVerification: () =>
+      updateStatus({
+        webhook: { state: "verified", verifiedAt: new Date().toISOString(), port: config.webhook!.port },
+      }),
+    onDelivery: (data) =>
+      updateStatus({
+        lastEventAt: new Date().toISOString(),
+        lastEventName: String(data.name ?? data.type ?? "event"),
+      }),
+  }))
 const availableMode = (type: typeof eventType.Type) => {
   if (listener && type.delivery.includes("webhook") && (config.prefer === "webhook" || !type.delivery.includes("poll")))
     return "webhook"
@@ -52,7 +93,10 @@ async function list(signal: AbortSignal) {
       types.push(type)
     }
     next = result.nextCursor
-    if (!next) return types
+    if (!next) {
+      void updateStatus({ eventTypes: types.map(({ name, delivery }) => ({ name, delivery })) })
+      return types
+    }
   }
   throw new Error("Oversized Events catalog.")
 }
@@ -117,6 +161,15 @@ async function follow(id: string | number, params: typeof subscribeParams.Type, 
         await stream.active(batch.events.length ? position : batch.cursor, batch.truncated)
       for (const [index, event] of batch.events.entries())
         await stream.event(event, index === batch.events.length - 1 ? batch.cursor : position)
+      void updateStatus({
+        lastPollAt: new Date().toISOString(),
+        ...(batch.events.length
+          ? {
+              lastEventAt: new Date().toISOString(),
+              lastEventName: batch.events[batch.events.length - 1]!.name,
+            }
+          : {}),
+      })
       if (!batch.events.length && position !== batch.cursor) {
         await notify("heartbeat", { cursor: batch.cursor })
         position = batch.cursor
@@ -174,6 +227,7 @@ downstream.onmessage = async (frame) => {
     await respond({})
   } catch (error) {
     const code = object(error) && typeof error.code === "number" && Number.isInteger(error.code) ? error.code : -32603
+    void updateStatus({ error: message(error) })
     await reject(code, message(error))
   }
 }

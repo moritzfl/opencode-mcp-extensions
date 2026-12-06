@@ -31,7 +31,13 @@ export function validDelivery(headers: IncomingHttpHeaders, body: Buffer, secret
 
 type Deliver = (data: Record<string, unknown>) => void | Promise<void>
 type Route = { id?: string; secret: Buffer; deliver: Deliver }
-export async function receiver(config: { publicBase: string; port: number }) {
+export async function receiver(
+  config: { publicBase: string; port: number },
+  hooks: {
+    onVerification?: () => void | Promise<void>
+    onDelivery?: (data: Record<string, unknown>) => void | Promise<void>
+  } = {},
+) {
   const routes = new Map<string, Route>()
   const server = createServer({ requestTimeout: 15000 }, async (req, res) => {
     const route = routes.get(req.url ?? "")
@@ -67,6 +73,7 @@ export async function receiver(config: { publicBase: string; port: number }) {
       }
       if (data.type === "verification") {
         const challenge = S.decodeUnknownSync(text.check(S.isMaxLength(4096)))(data.challenge)
+        await hooks.onVerification?.()
         res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ challenge }))
         return
       }
@@ -76,6 +83,7 @@ export async function receiver(config: { publicBase: string; port: number }) {
         return
       }
       await route.deliver(data)
+      await hooks.onDelivery?.(data)
       res.writeHead(204).end()
     } catch {
       if (!res.headersSent) res.writeHead(400).end()

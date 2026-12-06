@@ -1,6 +1,9 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { createHmac, randomBytes } from "node:crypto"
+import { createHmac, randomBytes, randomUUID } from "node:crypto"
+import { readFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { createServer, type AddressInfo } from "node:net"
 import { once } from "node:events"
 import { fromJsonSchema, type Client } from "@modelcontextprotocol/client"
@@ -76,6 +79,13 @@ test("status probe lists upstream event types", async (t) => {
 
 test("poll relay advances the cursor only after the last event of a batch", async (t) => {
   const positions: (string | null)[] = []
+  const statusFile = join(tmpdir(), `opencode-mcp-events-status-${randomUUID()}.json`)
+  const previousStatus = process.env.OPENCODE_MCP_EVENTS_STATUS
+  process.env.OPENCODE_MCP_EVENTS_STATUS = statusFile
+  t.after(() => {
+    if (previousStatus === undefined) delete process.env.OPENCODE_MCP_EVENTS_STATUS
+    else process.env.OPENCODE_MCP_EVENTS_STATUS = previousStatus
+  })
   const url = await http(t, (req, res) =>
     mcp(req, res, (method, params) => {
       if (method === "server/discover") return discovery(capabilities.extensions)
@@ -111,10 +121,37 @@ test("poll relay advances the cursor only after the last event of a batch", asyn
     ["start", "two"],
   )
   assert.deepEqual(positions.slice(0, 2), [null, "start"])
+  const status = await until(async () => {
+    try {
+      const value = JSON.parse(await readFile(statusFile, "utf8")) as {
+        eventTypes?: { name: string }[]
+        lastEventAt?: string
+      }
+      return value.lastEventAt ? value : undefined
+    } catch {
+      return undefined
+    }
+  })
+  assert.deepEqual(
+    status.eventTypes?.map(({ name }) => name),
+    ["build"],
+  )
 })
 
 test("webhook receiver verifies raw deliveries and pre-registration challenges", async (t) => {
-  const listener = await receiver({ publicBase: "https://example.org/hooks/", port: 0 })
+  let verifications = 0,
+    delivered = 0
+  const listener = await receiver(
+    { publicBase: "https://example.org/hooks/", port: 0 },
+    {
+      onVerification: () => {
+        verifications += 1
+      },
+      onDelivery: () => {
+        delivered += 1
+      },
+    },
+  )
   t.after(() => listener.close())
   let deliveries = 0
   const route = listener.register(() => {
@@ -128,6 +165,8 @@ test("webhook receiver verifies raw deliveries and pre-registration challenges",
   assert.equal((await fetch(url, signed({ eventId: "1" }, route.route.secret, "sub-2"))).status, 403)
   assert.equal((await fetch(url, signed({ eventId: "1" }, route.route.secret))).status, 204)
   assert.equal(deliveries, 1)
+  assert.equal(verifications, 1)
+  assert.equal(delivered, 1)
 })
 
 test("webhook-only server: signed handshake, delivery, lease renewal and unsubscribe through push relay", async (t) => {
