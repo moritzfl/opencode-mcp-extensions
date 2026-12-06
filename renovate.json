@@ -23,6 +23,12 @@
       "enabled": false
     },
     {
+      "description": "Keep the CI Node.js floor job on the supported minimum.",
+      "matchManagers": ["github-actions"],
+      "matchPackageNames": ["node"],
+      "enabled": false
+    },
+    {
       "matchManagers": ["bun"],
       "matchPackageNames": ["bun", "@types/bun"],
       "groupName": "Bun runtime and types"
