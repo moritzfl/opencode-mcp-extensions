@@ -65,12 +65,14 @@
     "esbuild": "^0.28.0",
     "playwright-core": "1.65.2",
     "prettier": "3.10.1",
+    "samlify": "2.15.1",
     "solid-js": "^1.9.20",
     "typescript": "7.0.2",
     "vite": "7.3.8",
     "vite-plugin-solid": "^2.11.10"
   },
   "dependencies": {
-    "@napi-rs/keyring": "2.1.2"
+    "@napi-rs/keyring": "2.1.2",
+    "@node-saml/node-saml": "5.2.0"
   }
 }

@@ -48,18 +48,54 @@ export const login = S.Struct({
   loginHint: S.optionalKey(S.String),
   prompt: S.optionalKey(S.Literals(["none", "login", "consent", "select_account"])),
   maxAge: S.optionalKey(S.Int.check(S.isGreaterThanOrEqualTo(0))),
-  mode: S.optionalKey(S.Literals(["browser", "device"])),
+  mode: S.optionalKey(S.Literals(["browser", "device", "saml"])),
   cache: S.optionalKey(S.Literals(["auto", "keychain", "file"])),
-}).check(
-  S.makeFilter((v) => {
-    if (!v.redirectUri) return true
-    const url = new URL(v.redirectUri)
-    return (
-      (url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) ||
-      "Use an HTTP loopback redirect URI."
-    )
-  }),
-)
+  entryPoint: S.optionalKey(address),
+  certificate: S.optionalKey(text),
+  certificateFile: S.optionalKey(text),
+  spEntityId: S.optionalKey(text),
+  acsUrl: S.optionalKey(address),
+  audience: S.optionalKey(text),
+  identifierFormat: S.optionalKey(S.String),
+  forceAuthn: S.optionalKey(S.Boolean),
+  wantAssertionsSigned: S.optionalKey(S.Boolean),
+  wantAuthnResponseSigned: S.optionalKey(S.Boolean),
+  validateInResponseTo: S.optionalKey(S.Literals(["always", "ifPresent", "never"])),
+  acceptedClockSkewMs: S.optionalKey(S.Int.check(S.isGreaterThanOrEqualTo(0))),
+  maxAssertionAgeMs: S.optionalKey(S.Int.check(S.isGreaterThanOrEqualTo(0))),
+})
+  .check(
+    S.makeFilter((v) => {
+      if (!v.redirectUri) return true
+      const url = new URL(v.redirectUri)
+      return (
+        (url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) ||
+        "Use an HTTP loopback redirect URI."
+      )
+    }),
+  )
+  .check(
+    S.makeFilter(
+      (v) =>
+        v.mode !== "saml" || Boolean(v.entryPoint && v.spEntityId) || "SAML login requires entryPoint and spEntityId.",
+    ),
+  )
+  .check(
+    S.makeFilter(
+      (v) =>
+        v.mode !== "saml" ||
+        Number(Boolean(v.certificate)) + Number(Boolean(v.certificateFile)) === 1 ||
+        "Set exactly one of certificate or certificateFile for SAML login.",
+    ),
+  )
+  .check(
+    S.makeFilter(
+      (v) =>
+        v.mode !== "saml" ||
+        Boolean(v.wantAssertionsSigned || v.wantAuthnResponseSigned) ||
+        v.wantAssertionsSigned === undefined,
+    ),
+  )
 export const enterprise = S.Struct({
   type: S.Literal("enterprise-auth"),
   ...common,

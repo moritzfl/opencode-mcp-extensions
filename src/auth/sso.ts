@@ -27,7 +27,7 @@ const LOGIN_TIMEOUT_MS = 5 * 60_000
 const EXPIRY_SKEW_SECONDS = 60
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"])
 
-type StoredTokens = OAuthTokens & { issuer?: string }
+export type StoredTokens = OAuthTokens & { issuer?: string }
 type Cache = {
   version: 1
   issuer: string
@@ -45,6 +45,8 @@ export interface LoginOptions {
   cacheFile?: string
   /** Test hook. The default uses the OS keychain. */
   keyStore?: KeyStore
+  /** Test hook: receives the SAML AuthnRequest URL and the local ACS URL. */
+  onSamlAuthorize?: (url: URL, acsUrl: URL) => void | Promise<void>
   timeoutMs?: number
   /** Refuse to start a browser flow when no cached identity is available. */
   allowLogin?: boolean
@@ -217,6 +219,11 @@ export type CachedIdentity = {
   storage: "keychain" | "file"
 }
 
+export function tokenCache(config: Enterprise) {
+  if (!config.idpLogin) throw new Error("Missing idpLogin configuration.")
+  return new TokenCache(config.idpLogin, config.idpClientId ?? "dynamic")
+}
+
 export async function cachedIdentity(config: Enterprise, options: LoginOptions = {}): Promise<CachedIdentity> {
   if (!config.idpLogin) return { state: "missing", refreshable: false, storage: "file" }
   const cache = new TokenCache(config.idpLogin, config.idpClientId ?? "dynamic")
@@ -266,7 +273,7 @@ async function exists(file: string) {
   }
 }
 
-class TokenCache {
+export class TokenCache {
   private readonly login: Login
   private readonly clientId: string
 

@@ -44,8 +44,8 @@
     },
     {
       "matchManagers": ["bun"],
-      "matchPackageNames": ["@napi-rs/keyring"],
-      "groupName": "Native keychain"
+      "matchPackageNames": ["@napi-rs/keyring", "@node-saml/node-saml"],
+      "groupName": "Native keychain and SAML"
     },
     {
       "matchManagers": ["bun"],

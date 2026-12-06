@@ -8,6 +8,7 @@ import {
   type FetchLike,
 } from "@modelcontextprotocol/client"
 import { endpoint, env, type Auth, type Enterprise, type Remote } from "../shared/config.ts"
+import { samlJwtGrant } from "./saml.ts"
 import { interactiveIdentity } from "./sso.ts"
 
 export const authExtensions = {
@@ -34,15 +35,25 @@ function staticIdentity(config: Enterprise): Identity {
 function provider(config: Auth, fetchFn: FetchLike, options: { allowInteractive?: boolean }) {
   const common = { clientId: config.clientId, scope: config.scope, expectedIssuer: config.issuer }
   if (config.type === "enterprise-auth") {
-    const identity = config.idpLogin
-      ? interactiveIdentity(config, { allowLogin: options.allowInteractive !== false })
-      : staticIdentity(config)
+    const saml = config.idpLogin?.mode === "saml"
+    const identity = saml
+      ? undefined
+      : config.idpLogin
+        ? interactiveIdentity(config, { allowLogin: options.allowInteractive !== false })
+        : staticIdentity(config)
     return new CrossAppAccessProvider({
       ...common,
       clientSecret: env(config.secretEnv),
       async assertion({ authorizationServerUrl, resourceUrl, scope }) {
         if (new URL(authorizationServerUrl).href !== new URL(config.issuer).href)
           throw new Error("Unexpected MCP authorization server.")
+        if (saml)
+          return samlJwtGrant(
+            config,
+            { allowLogin: options.allowInteractive !== false },
+            { audience: config.issuer, resource: resourceUrl, scope: config.scope ?? scope },
+          )
+        if (!identity) throw new Error("Missing enterprise identity.")
         const idToken = await identity()
         const idpClientId = await identity.clientId()
         const idpClientSecret = await identity.clientSecret()

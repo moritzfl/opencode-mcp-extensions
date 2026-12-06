@@ -4,6 +4,7 @@ import { Schema as S } from "effect"
 import { registerProbe } from "../shared/diagnostics.ts"
 import { address, auth, serverName, strict, type Auth } from "../shared/config.ts"
 import { probeAuth } from "./diagnostic.ts"
+import { samlLogin } from "./saml.ts"
 import { forgetIdentity, interactiveIdentity } from "./sso.ts"
 
 export function authPlugin(type: Auth["type"]) {
@@ -52,7 +53,8 @@ export function authPlugin(type: Auth["type"]) {
             execute: async ({ sessionID, prompt }) => {
               const { name, auth } = select(prompt.text)
               await ctx.permission.assert({ sessionID, action: "mcp_sso_login", resources: [name] })
-              await interactiveIdentity(auth)()
+              if (auth.idpLogin?.mode === "saml") await samlLogin(auth)
+              else await interactiveIdentity(auth)()
               await ctx.session.synthetic({
                 sessionID,
                 text: `Signed in to ${name} with ${auth.idpLogin!.issuer}.`,
