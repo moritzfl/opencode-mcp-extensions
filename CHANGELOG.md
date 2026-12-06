@@ -25,6 +25,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Fall back to the OS keychain for absent `secretEnv`, `privateKeyEnv`, `idpSecretEnv` and `headersFromEnv` values.
 - Register the enterprise IdP client dynamically when `idpClientId` is omitted, or use an HTTPS Client ID Metadata
   Document URL where the IdP supports it.
+- Sign in to a SAML-only IdP with a browser POST flow, validate the assertion, and exchange it for a refresh token then
+  an ID-JAG.
 
 ### Fixed
 

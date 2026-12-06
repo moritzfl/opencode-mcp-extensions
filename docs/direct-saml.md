@@ -1,90 +1,51 @@
-# Direct SAML login: design and decision gate
+# Direct SAML login
 
-This is a design note, not an implementation. Interactive SAML login is deliberately outside the current `idpLogin`
-scope.
+SAML login is implemented as an opt-in enterprise IdP mode. It does not go through OIDC discovery.
 
-## Why it is not just another login mode
+## Flow
 
-OpenID Connect returns an ID token from the browser callback. SAML returns a signed XML assertion through an HTTP POST
-to an Assertion Consumer Service (ACS). To accept it, the plugin becomes a SAML Service Provider:
+1. Build an SP AuthnRequest and open the IdP SSO endpoint.
+2. Receive the SAML response as an HTTP POST at a loopback ACS.
+3. Validate the signed assertion with `@node-saml/node-saml`.
+4. Exchange the bare assertion for a refresh token with RFC 8693 token exchange.
+5. Exchange that refresh token for the ID-JAG, then use the existing resource-token path.
 
-- Publish or configure SP entity ID and ACS URL.
-- Build an AuthnRequest and choose the redirect or POST binding.
-- Receive the SAMLResponse at a loopback ACS.
-- Validate the XML signature, encryption, audience, recipient, `InResponseTo`, `NotOnOrAfter`, subject confirmation and
-  clock skew.
-- Keep an assertion replay cache and tolerate IdP certificate rotation.
-- Optionally implement Single Logout.
+The two token exchanges are required by the enterprise-managed authorization profile. The assertion is short-lived; the
+refresh token is the durable session handle.
 
-That is a security-sensitive parser and validation surface, not a small OAuth adapter.
-
-## Required auth chain
-
-The MCP enterprise-managed authorization profile allows SAML as the identity assertion, but the MCP token still comes
-from the IdP's token endpoint:
-
-```text
-Browser -> IdP SSO -> SAML assertion -> plugin ACS
-plugin -> IdP token endpoint: exchange SAML assertion for refresh token
-plugin -> IdP token endpoint: exchange refresh token for ID-JAG
-plugin -> resource authorization server: exchange ID-JAG for MCP access token
-```
-
-The current `requestJwtAuthorizationGrant` helper hardcodes
-`subject_token_type=urn:ietf:params:oauth:token-type:id_token`. SAML needs a custom exchange with
-`urn:ietf:params:oauth:token-type:saml2`, then a refresh token exchange. `CrossAppAccessProvider` also expects its
-callback to return a completed ID-JAG, so the SAML exchange must happen behind that callback.
-
-## Decision gate
-
-Implement direct SAML only when all of these are true:
-
-1. The target IdP is SAML-only. If it also speaks OIDC, use `idpLogin`; if it can be brokered by Keycloak, Entra or
-   another OIDC provider, broker it instead.
-2. The IdP's token endpoint supports RFC 8693 token exchange with a SAML subject token and issues a refresh token.
-   Without this, a successful SAML login still cannot produce an MCP access token.
-3. There is a disposable test IdP (Keycloak, SimpleSAMLphp or a vendor sandbox) available for signature, encryption and
-   replay tests.
-4. The extra dependency and XML validation surface pass a security review.
-
-If any condition fails, the OIDC broker or an external SSO login agent remains the correct integration.
-
-## Proposed shape
-
-Keep it a separate opt-in mode so the OIDC code path stays unchanged:
+## Configuration
 
 ```jsonc
 "idpLogin": {
   "mode": "saml",
   "issuer": "https://idp.example.com",
-  "entryPoint": "https://idp.example.com/sso",
-  "certificateFile": "/absolute/path/to/idp-signing-cert.pem",
+  "entryPoint": "https://idp.example.com/saml/sso",
+  "certificateFile": "/absolute/path/idp-signing-cert.pem",
   "spEntityId": "https://opencode.example.com/mcp-saml",
-  "acsUrl": "http://127.0.0.1:53682/saml/acs",
-  "audience": "https://opencode.example.com/mcp-saml"
+  "acsUrl": "http://127.0.0.1:53682/saml/acs"
 }
 ```
 
-Do not reuse `redirectUri`; SAML has an ACS URL, bindings and an SP entity ID.
+`acsUrl` must be HTTP on a loopback address. Use a fixed port if the IdP requires an exact ACS URL. The IdP client still
+needs `idpTokenEndpoint`, `idpClientId` and optionally `idpSecretEnv`.
 
-## Implementation slices
+`wantAssertionsSigned` defaults to `true`. Setting it to `false` requires `wantAuthnResponseSigned: true`.
+`validateInResponseTo` defaults to `always`; relax it only when the IdP cannot preserve the AuthnRequest ID.
 
-1. **SP metadata and AuthnRequest** using a maintained SAML library. Start with POST binding and signed responses.
-2. **ACS validation** with an explicit test matrix: valid, wrong audience, wrong recipient, wrong `InResponseTo`,
-   expired, replayed, invalid signature, encrypted assertion, rotated certificate.
-3. **SAML assertion to refresh token** exchange, then reuse the existing refresh token to ID-JAG path.
-4. **Cache and logout** reuse the current owner-only cache and `/mcp-sso-logout`; add IdP logout only if required.
-5. **Diagnostics** add a SAML stage to `mcp_extensions_status`: identity provider metadata, certificate validity, ACS
-   reachability, assertion exchange.
+## Verification
 
-## Risks
+Committed unit tests cover:
 
-- XML signature wrapping and parser vulnerabilities.
-- Certificate rotation and metadata drift.
-- Clock skew and assertion replay.
-- IdPs that issue encrypted assertions or require artifact binding.
-- Token exchange support that exists in documentation but not in the tenant.
-- Dependency and license surface in the bundled Node helper.
+- signed SAML login with a generated IdP response
+- assertion-to-refresh-token exchange
+- refresh-token-to-ID-JAG exchange
+- cached refresh-token reuse
+- configuration validation
 
-Estimated effort: one to two weeks including tests and review, plus a real IdP tenant. The OIDC broker path is usually
-hours to one day.
+A local reproduction was also run against the `kristophjunge/test-saml-idp` Docker container (SimpleSAMLphp) with a
+headless Chromium login. The container produced a real signed assertion; the plugin validated it, posted to the local
+ACS, and sent the `saml2` subject token to a mock token endpoint. The Docker setup is a local verification aid, not part
+of the committed test suite.
+
+Production IdP support still depends on the IdP accepting SAML assertion token exchange and issuing a refresh token.
+IdPs without RFC 8693 SAML exchange need an OIDC broker.

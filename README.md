@@ -175,12 +175,34 @@ tokens. This signs in an existing IdP account; it does not create IdP accounts o
 account hint. Set `"mode": "device"` for headless or SSH hosts; the plugin prints the verification URL and code and
 polls the token endpoint. The SSO cache uses an OS keychain key with an encrypted cache file by default; set
 `idpLogin.cache` to `keychain` to require it, or `file` for the legacy plaintext file. On Linux, Secret Service can be
-provided by KeePassXC. A direct SAML login is not implemented: use an OIDC broker (for example Keycloak or an enterprise
-sign-in service) in front of a SAML-only IdP, or keep using your SSO login agent. Omit `idpClientId` to use dynamic
-client registration when the IdP publishes a registration endpoint; dynamic registration requires browser mode. An HTTPS
-`idpClientId` can be a Client ID Metadata Document URL when the IdP supports that form of client identity. See
-[the direct SAML decision gate](docs/direct-saml.md) before planning a native SAML SP, and
-[the keychain research](docs/keychain.md) for the KeePass and platform details.
+provided by KeePassXC. Omit `idpClientId` to use dynamic client registration when the IdP publishes a registration
+endpoint; dynamic registration requires browser mode. An HTTPS `idpClientId` can be a Client ID Metadata Document URL
+when the IdP supports that form of client identity. See [the keychain research](docs/keychain.md) for the KeePass and
+platform details.
+
+For a SAML-only IdP, use the browser POST flow:
+
+```jsonc
+{
+  "idpTokenEndpoint": "https://idp.example.com/token",
+  "idpClientId": "opencode-saml-client",
+  "idpSecretEnv": "SSO_CLIENT_SECRET",
+  "idpLogin": {
+    "mode": "saml",
+    "issuer": "https://idp.example.com",
+    "entryPoint": "https://idp.example.com/saml/sso",
+    "certificateFile": "/absolute/path/idp-signing-cert.pem",
+    "spEntityId": "https://opencode.example.com/mcp-saml",
+    "acsUrl": "http://127.0.0.1:53682/saml/acs",
+  },
+}
+```
+
+Register the SP entity ID and ACS URL with the IdP. The ACS URL must be HTTP loopback; set a fixed port when the IdP
+requires an exact URL. The plugin validates the signed assertion, exchanges the bare assertion for a refresh token, then
+exchanges that refresh token for the ID-JAG. `wantAssertionsSigned` defaults to `true`; set it to `false` only with
+`wantAuthnResponseSigned: true`. `validateInResponseTo` defaults to `always`; use `ifPresent` or `never` only for an IdP
+that cannot preserve the request ID.
 
 Use `/mcp-sso-login [server]` to start the browser sign-in before opening a session, `/mcp-sso-logout [server]` to
 remove the cached identity, and `/mcp-status probe` to check the connection. The server name can be omitted when only
