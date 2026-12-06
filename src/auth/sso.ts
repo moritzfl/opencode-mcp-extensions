@@ -6,6 +6,7 @@ import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import {
+  buildDiscoveryUrls,
   discoverAuthorizationServerMetadata,
   exchangeAuthorization,
   OAuthError,
@@ -346,12 +347,87 @@ export function interactiveIdentity(config: Enterprise, options: LoginOptions = 
   async function discover() {
     if (metadata) return metadata
     const found = await discoverAuthorizationServerMetadata(issuer, { fetchFn })
-    if (!found?.authorization_endpoint) throw new Error(`Could not discover OpenID Connect endpoints at ${issuer}.`)
-    metadata = { ...found, token_endpoint: tokenEndpoint.href }
-    return metadata
+    if (!found) throw new Error(`Could not discover OpenID Connect endpoints at ${issuer}.`)
+    if (loginConfig.mode === "device" && typeof Reflect.get(found, "device_authorization_endpoint") !== "string") {
+      for (const candidate of buildDiscoveryUrls(issuer)) {
+        const response = await fetchFn(candidate.url, { headers: { accept: "application/json" } }).catch(
+          () => undefined,
+        )
+        if (!response?.ok) continue
+        const document = (await response.json().catch(() => undefined)) as Record<string, unknown> | undefined
+        const device = document?.device_authorization_endpoint
+        if (typeof device === "string") {
+          Object.assign(found, { device_authorization_endpoint: device })
+          break
+        }
+      }
+    }
+    if (!found.authorization_endpoint && typeof Reflect.get(found, "device_authorization_endpoint") !== "string")
+      throw new Error(`Could not discover OpenID Connect endpoints at ${issuer}.`)
+    const value = { ...found, token_endpoint: tokenEndpoint.href }
+    metadata = value
+    return value
+  }
+
+  async function deviceSignIn(issuerMetadata: AuthorizationServerMetadata): Promise<StoredTokens> {
+    const deviceEndpoint = Reflect.get(issuerMetadata, "device_authorization_endpoint")
+    if (typeof deviceEndpoint !== "string")
+      throw new Error("The identity provider does not publish a device authorization endpoint.")
+    const authorization = endpoint(deviceEndpoint)
+    const deviceRequest = new URLSearchParams({ client_id: config.idpClientId, scope })
+    if (secret) deviceRequest.set("client_secret", secret)
+    const response = await fetchFn(authorization, {
+      method: "POST",
+      headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded" },
+      body: deviceRequest,
+    })
+    const data = (await response.json().catch(() => undefined)) as Record<string, unknown> | undefined
+    if (!response.ok || !data)
+      throw new Error(`The identity provider rejected the device authorization request (HTTP ${response.status}).`)
+    const deviceCode = data.device_code
+    const userCode = data.user_code
+    const verificationUri = data.verification_uri
+    if (typeof deviceCode !== "string" || typeof userCode !== "string" || typeof verificationUri !== "string")
+      throw new Error("The identity provider returned an invalid device authorization response.")
+    const target = new URL(
+      typeof data.verification_uri_complete === "string" ? data.verification_uri_complete : verificationUri,
+    )
+    console.error(`Open this URL to sign in to ${issuer.href} and enter code ${userCode}:\n${target.href}`)
+    await open(target)
+    const deadline = Date.now() + Math.min(timeout, Number(data.expires_in ?? 600) * 1000)
+    let interval = Math.max(1, Number(data.interval ?? 5))
+    for (;;) {
+      if (Date.now() >= deadline) throw new Error("Timed out waiting for the identity provider sign-in.")
+      await delay(interval * 1000)
+      const poll = new URLSearchParams({
+        grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+        device_code: deviceCode,
+        client_id: config.idpClientId,
+      })
+      if (secret) poll.set("client_secret", secret)
+      const result = await fetchFn(tokenEndpoint, {
+        method: "POST",
+        headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded" },
+        body: poll,
+      })
+      const tokens = (await result.json().catch(() => undefined)) as Record<string, unknown> | undefined
+      if (result.ok) {
+        if (!tokens || typeof tokens.access_token !== "string" || typeof tokens.token_type !== "string")
+          throw new Error("The identity provider returned an invalid device token response.")
+        return tokens as StoredTokens
+      }
+      const error = tokens?.error
+      if (error === "authorization_pending") continue
+      if (error === "slow_down") {
+        interval += 5
+        continue
+      }
+      throw new Error(`Device sign-in failed: ${typeof error === "string" ? error : `HTTP ${result.status}`}.`)
+    }
   }
 
   async function signIn(issuerMetadata: AuthorizationServerMetadata) {
+    if (loginConfig.mode === "device") return { tokens: await deviceSignIn(issuerMetadata), nonce: undefined }
     const state = randomBytes(32).toString("base64url")
     const nonce = randomBytes(32).toString("base64url")
     const callback = await callbackServer(

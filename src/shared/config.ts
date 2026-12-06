@@ -47,6 +47,7 @@ export const login = S.Struct({
   loginHint: S.optionalKey(S.String),
   prompt: S.optionalKey(S.Literals(["none", "login", "consent", "select_account"])),
   maxAge: S.optionalKey(S.Int.check(S.isGreaterThanOrEqualTo(0))),
+  mode: S.optionalKey(S.Literals(["browser", "device"])),
 }).check(
   S.makeFilter((v) => {
     if (!v.redirectUri) return true

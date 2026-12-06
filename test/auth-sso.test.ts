@@ -176,6 +176,81 @@ test("enterprise auth accepts exactly one identity source", () => {
   )
 })
 
+test("interactive OIDC device flow polls the token endpoint", async (t) => {
+  const cacheDirectory = await mkdtemp(join(tmpdir(), "opencode-mcp-sso-device-"))
+  t.after(() => rm(cacheDirectory, { recursive: true, force: true }))
+  let idp = ""
+  let polls = 0
+  let opened = ""
+  const server = await http(t, async (req, res) => {
+    if (req.method === "GET" && req.url === "/.well-known/openid-configuration")
+      return json(res, {
+        issuer: idp,
+        authorization_endpoint: `${idp}/authorize`,
+        token_endpoint: `${idp}/token`,
+        device_authorization_endpoint: `${idp}/device`,
+        jwks_uri: `${idp}/jwks`,
+        response_types_supported: ["code"],
+        subject_types_supported: ["public"],
+        id_token_signing_alg_values_supported: ["none"],
+        token_endpoint_auth_methods_supported: ["none"],
+        scopes_supported: ["openid", "offline_access"],
+      })
+    if (req.method === "POST" && req.url === "/device") {
+      const form = new URLSearchParams(await body(req))
+      assert.equal(form.get("client_id"), "sso-client")
+      assert.equal(form.get("scope"), "openid offline_access")
+      return json(res, {
+        device_code: "device-code",
+        user_code: "ABCD-EFGH",
+        verification_uri: `${idp}/verify`,
+        verification_uri_complete: `${idp}/verify?code=ABCD-EFGH`,
+        expires_in: 30,
+        interval: 1,
+      })
+    }
+    if (req.method === "POST" && req.url === "/token") {
+      const form = new URLSearchParams(await body(req))
+      assert.equal(form.get("grant_type"), "urn:ietf:params:oauth:grant-type:device_code")
+      assert.equal(form.get("device_code"), "device-code")
+      assert.equal(form.get("client_id"), "sso-client")
+      polls += 1
+      if (polls === 1) return json(res, { error: "authorization_pending" }, 400)
+      return json(res, {
+        access_token: "device-access",
+        token_type: "Bearer",
+        id_token: jwt({
+          iss: idp,
+          aud: "sso-client",
+          exp: Math.floor(Date.now() / 1000) + 3600,
+        }),
+      })
+    }
+    json(res, {}, 404)
+  })
+  idp = server
+
+  const config: Enterprise = {
+    type: "enterprise-auth",
+    issuer: "https://resource.example.com",
+    clientId: "resource-client",
+    secretEnv: "UNUSED_RESOURCE_SECRET",
+    idpTokenEndpoint: `${idp}/token`,
+    idpClientId: "sso-client",
+    idpLogin: { issuer: idp, scope: "openid offline_access", mode: "device" },
+  }
+  const identity = interactiveIdentity(config, {
+    cacheFile: join(cacheDirectory, "identity.json"),
+    timeoutMs: 5000,
+    open: async (url) => {
+      opened = url.href
+    },
+  })
+  assert.ok(await identity())
+  assert.equal(opened, `${idp}/verify?code=ABCD-EFGH`)
+  assert.equal(polls, 2)
+})
+
 test("auth proxy uses a cached interactive SSO identity", async (t) => {
   const cacheHome = await mkdtemp(join(tmpdir(), "opencode-mcp-sso-proxy-"))
   const previousCache = process.env.XDG_CACHE_HOME

@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   or `/mcp-status [probe]`.
 - Start an enterprise SSO sign-in with `/mcp-sso-login` and remove the cached identity with `/mcp-sso-logout`.
 - Pass `acrValues`, `loginHint`, `prompt` and `maxAge` to the enterprise OIDC authorization request.
+- Support the OIDC device authorization flow for headless and SSH hosts with `idpLogin.mode: "device"`.
 
 ### Fixed
 
