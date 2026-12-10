@@ -87,6 +87,7 @@ test("durable task: detach, restore, human input, completion and session isolati
 
 test("native task forms preserve server labels, scope replies to the session, and send each answer once", async (t) => {
   const responses: unknown[] = []
+  let nextQuestion = false
   const base = {
     taskId: "native-1",
     createdAt: new Date().toISOString(),
@@ -104,7 +105,7 @@ test("native task forms preserve server labels, scope replies to the session, an
           ...base,
           status: "input_required",
           inputRequests: {
-            "choose meaning": {
+            meaning: {
               method: "elicitation/create",
               params: {
                 message: "Which Python?",
@@ -123,6 +124,17 @@ test("native task forms preserve server labels, scope replies to the session, an
                 },
               },
             },
+            ...(nextQuestion
+              ? {
+                  confirm: {
+                    method: "elicitation/create",
+                    params: {
+                      message: "Proceed with the selected meaning?",
+                      requestedSchema: { type: "object", properties: {} },
+                    },
+                  },
+                }
+              : {}),
           },
         }
       if (method === "tasks/update") {
@@ -131,8 +143,11 @@ test("native task forms preserve server labels, scope replies to the session, an
       }
     }),
   )
-  const ctx = context({ tasks: { servers: { research: { url } } } })
-  t.after(await ctx.load())
+  const store = new Map<string, Json>()
+  const options = { tasks: { servers: { research: { url } } } }
+  const ctx = context(options, store)
+  const stop = await ctx.load()
+  t.after(stop)
   const sessionID = "ses_native"
   const { handle } = JSON.parse(
     await ctx.run("mcp_task_start", { server: "research", tool: "research", arguments: {} }, sessionID),
@@ -174,8 +189,26 @@ test("native task forms preserve server labels, scope replies to the session, an
   await assert.rejects(ctx.command("mcp-task-answer", `${code} 8`, sessionID), /Choose a number from 1 to 2/)
   assert.deepEqual(responses, [])
   await Promise.all([ctx.command("mcp-task-answer", `${code} 1`, sessionID), ctx.rpc("reply", reply)])
-  assert.deepEqual(responses, [{ "choose meaning": { action: "accept", content: { meaning: "programming" } } }])
+  assert.deepEqual(responses, [{ meaning: { action: "accept", content: { meaning: "programming" } } }])
   assert.deepEqual((await pending()).forms, [])
+  await stop()
+  const restored = context(options, store)
+  t.after(await restored.load())
+  const readPending = () => restored.rpc<PendingForms>("pending", { sessionID })
+  await until(async () => !(await readPending()).checking.length)
+  assert.deepEqual((await readPending()).forms, [])
+  assert.match(await restored.run("mcp_task_status", { handle }, sessionID), /Waiting for the MCP server/)
+  await restored.rpc("reply", reply)
+  await restored.command("mcp-task-answer", `${handle} meaning {"action":"cancel"}`, sessionID)
+  assert.equal(responses.length, 1)
+
+  nextQuestion = true
+  await until(async () => (await readPending()).forms.length > 0)
+  assert.deepEqual(
+    (await readPending()).forms.map(({ form }) => form.metadata?.message),
+    ["Proceed with the selected meaning?"],
+  )
+  assert.doesNotMatch(await restored.run("mcp_task_status", { handle }, sessionID), /Which Python/)
 })
 
 test("short task questions preserve booleans and leave larger or mixed forms to the native form", () => {

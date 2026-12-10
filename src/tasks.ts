@@ -43,12 +43,16 @@ const recordSchema = S.Struct({
   sessionID: S.String,
   pollIntervalMs: S.Number,
   notifiedInput: S.optionalKey(S.String),
+  answered: S.optionalKey(S.Array(S.String)),
 })
 type TaskRecord = typeof recordSchema.Type
 type TaskWatch = {
   record: TaskRecord
   forms?: NonNullable<ReturnType<typeof taskForm>>[]
   answered: Set<string>
+  notifiedInput?: string
+  saving: Promise<void>
+  dirty: boolean
   submitting: Map<string, Promise<void>>
   status: string
   statusMessage?: string
@@ -143,6 +147,24 @@ export default {
       return channels.get(client)!
     }
     const storeKey = (handle: string) => `${prefix}task:${handle}`
+    function save(task: TaskWatch) {
+      task.dirty = true
+      const saved = task.saving.then(async () => {
+        if (!task.dirty) return
+        task.dirty = false
+        try {
+          await ctx.storage.set(
+            storeKey(task.record.handle),
+            asJson({ ...task.record, answered: [...task.answered], notifiedInput: task.notifiedInput }),
+          )
+        } catch (error) {
+          task.dirty = true
+          throw error
+        }
+      })
+      task.saving = saved.catch(() => {})
+      return saved
+    }
     const binding = (server: string) => fingerprint(pool.config(server))
     async function check(handle: string, call: PermissionCall) {
       const record = await ctx.storage.get(storeKey(handle))
@@ -192,11 +214,17 @@ export default {
         if (task) task.cancelling = undefined
       }
     }
+    function pendingRequests(state: Extract<DetailedTaskV2, { status: "input_required" }>, record: TaskRecord) {
+      const answered = running.get(record.handle)?.task.answered ?? new Set(record.answered)
+      return Object.entries(state.inputRequests).filter(([key]) => !answered.has(key))
+    }
     function report(state: DetailedTaskV2, record: TaskRecord) {
       if (state.status === "completed") return visibleResult(state.result)
       if (state.status === "failed") return state.error.message
       if (state.status === "input_required") {
-        return Object.entries(state.inputRequests)
+        const requests = pendingRequests(state, record)
+        if (!requests.length) return "Response sent. Waiting for the MCP server to continue."
+        return requests
           .map(([key, request]) => {
             const prompt = request.method === "elicitation/create" && taskForm(record, key, request.params)
             const question = prompt && numberedQuestion(prompt.form)
@@ -216,9 +244,13 @@ export default {
     }
     async function respond(record: TaskRecord, key: string, reply: ElicitResultV2, formID?: string) {
       const task = running.get(record.handle)?.task
-      if (task?.answered.has(key)) return
-      const current = task?.submitting.get(key)
+      if (!task || terminal(task.status)) throw new Error("This MCP task is no longer waiting for input.")
+      const current = task.submitting.get(key)
       if (current) return current
+      if (task.answered.has(key)) {
+        if (task.dirty) await save(task)
+        return
+      }
       const submit = (async () => {
         const state = await snapshot(record, pool.signal)
         const pending =
@@ -239,31 +271,30 @@ export default {
           throw new Error("The response does not match the requested form.")
         const inputResponses = InputResponsesV2Schema.parse({ [key]: reply })
         await rpc(record, "tasks/update", UpdateTaskResultV2Schema, { inputResponses }, pool.signal)
-        if (task) {
-          task.answered.add(key)
-          setForms(task, task.forms?.filter((prompt) => prompt.key !== key) ?? [])
-        }
+        task.answered.add(key)
+        await save(task)
+        setForms(task, task.forms?.filter((prompt) => prompt.key !== key) ?? [])
         await ctx.session.synthetic({
           sessionID: record.sessionID,
           text: `Sent response to MCP task ${record.handle}.`,
           resume: false,
         })
       })()
-      task?.submitting.set(key, submit)
+      task.submitting.set(key, submit)
       try {
         await submit
       } finally {
-        task?.submitting.delete(key)
+        task.submitting.delete(key)
       }
     }
     async function follow(task: TaskWatch) {
       const { record } = task
       let delay = waitTime(record.pollIntervalMs)
-      let notifiedInput = record.notifiedInput
       while (!pool.signal.aborted) {
         await sleep(delay, undefined, { signal: pool.signal, ref: false })
         if (record.binding !== binding(record.server)) return
         try {
+          if (task.dirty) await save(task)
           const state = await snapshot(record, pool.signal)
           delay = waitTime(state.pollIntervalMs ?? record.pollIntervalMs)
           if (task.status !== state.status || task.statusMessage !== state.statusMessage) {
@@ -271,21 +302,20 @@ export default {
             task.statusMessage = state.statusMessage
             void forms.events.emit("changed", { sessionID: record.sessionID }).catch(() => {})
           }
+          const requests = state.status === "input_required" ? pendingRequests(state, record) : []
           setForms(
             task,
-            state.status === "input_required"
-              ? Object.entries(state.inputRequests).flatMap(([key, request]) => {
-                  if (request.method !== "elicitation/create" || task.answered.has(key)) return []
-                  const prompt = taskForm(record, key, request.params)
-                  return prompt ? [prompt] : []
-                })
-              : [],
+            requests.flatMap(([key, request]) => {
+              const prompt = request.method === "elicitation/create" && taskForm(record, key, request.params)
+              return prompt ? [prompt] : []
+            }),
           )
           if (state.status === "working") continue
           const input = state.status === "input_required"
-          const change = fingerprint([record.handle, state.status, input ? state.inputRequests : "terminal"])
+          if (input && !requests.length) continue
+          const change = fingerprint([record.handle, state.status, input ? Object.fromEntries(requests) : "terminal"])
           // OpenCode can resume the session even when it deduplicates the message ID.
-          if (input && change === notifiedInput) continue
+          if (input && change === task.notifiedInput) continue
           await ctx.session.synthetic({
             sessionID: record.sessionID,
             id: `msg_${change}`,
@@ -295,15 +325,18 @@ export default {
             text: `MCP task ${record.handle} on ${record.server} (${record.tool}): ${state.status}\n${report(state, record)}`,
           })
           if (!input) {
+            await Promise.allSettled(task.submitting.values())
             await ctx.storage.remove(storeKey(record.handle))
             return
           }
-          notifiedInput = change
-          await ctx.storage.set(storeKey(record.handle), asJson({ ...record, notifiedInput }))
+          task.notifiedInput = change
+          await save(task)
         } catch (error) {
           if (pool.signal.aborted) return
           // The upstream task no longer exists, typically because its TTL elapsed.
           if (object(error) && error.code === -32602) {
+            task.status = "failed"
+            await Promise.allSettled(task.submitting.values())
             await ctx.session.synthetic({
               sessionID: record.sessionID,
               id: `msg_${fingerprint([record.handle, "expired"])}`,
@@ -318,7 +351,15 @@ export default {
     }
     function watch(record: TaskRecord, status = "working") {
       if (!running.has(record.handle)) {
-        const task: TaskWatch = { record, answered: new Set(), submitting: new Map(), status }
+        const task: TaskWatch = {
+          record,
+          answered: new Set(record.answered),
+          notifiedInput: record.notifiedInput,
+          saving: Promise.resolve(),
+          dirty: false,
+          submitting: new Map(),
+          status,
+        }
         const done = follow(task)
           .catch((error) => {
             if (!pool.signal.aborted) console.error(`MCP task ${record.handle}: ${message(error)}`)
@@ -464,8 +505,11 @@ export default {
     } while (after)
     for (const record of restored) watch(record)
     return async () => {
+      const settled = Promise.allSettled(
+        [...running.values()].flatMap(({ task, done }) => [done, ...task.submitting.values()]),
+      )
       await pool.close()
-      await Promise.allSettled([...running.values()].map(({ done }) => done))
+      await settled
     }
   },
 } satisfies Plugin.Plugin

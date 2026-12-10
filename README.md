@@ -229,9 +229,10 @@ second connection.
 **Tasks:** `mcp_task_tools` lists available tools and argument schemas. `mcp_task_start` either returns the ordinary
 result or saves a task handle. The plugin polls at the server's suggested interval and sends completion or input
 requests to the originating OpenCode session. `mcp_task_status` and `mcp_task_cancel` take the handle. OpenCode must
-have the location loaded to poll; stored tasks resume when it loads again. An upstream TTL can expire during downtime.
-Use **Open MCP Tasks** in the command palette or the **+** panel menu to see running tasks. **Answer** focuses the
-matching question; **Request cancellation** stays visible until the server reports a terminal state.
+have the location loaded to poll; stored tasks resume when it loads again. Acknowledged answers stay answered even if
+the server briefly still reports the same question after a restart. An upstream TTL can expire during downtime. Use
+**Open MCP Tasks** in the command palette or the **+** panel menu to see running tasks. **Go to questions** focuses the
+question area; **Request cancellation** stays visible until the server reports a terminal state.
 
 Open the originating session in Desktop to answer. A single Yes/No field or a closed list of two to five options uses
 OpenCode's numbered Question panel. Select a row and click **Submit**. **No** answers the question; **Dismiss** cancels
