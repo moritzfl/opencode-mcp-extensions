@@ -89,6 +89,12 @@ test(
     await fixtureButton.click()
     const panelSandbox = page.frameLocator("iframe")
     await panelSandbox.frameLocator("iframe").getByText("detail OK", { exact: true }).waitFor({ timeout: 10000 })
+    const switchSession = () => page.evaluate(() => document.dispatchEvent(new Event("fixture-switch-session")))
+    await switchSession()
+    await page.getByText("No MCP Apps in this session.", { exact: true }).waitFor()
+    assert.equal(await page.locator("iframe").count(), 0)
+    await switchSession()
+    await panelSandbox.frameLocator("iframe").getByText("detail OK", { exact: true }).waitFor({ timeout: 10000 })
 
     await page.goto(`${url}/?panel=tasks`)
     await page.getByText("review: report", { exact: true }).waitFor()
@@ -98,6 +104,9 @@ test(
       sessionID: "ses_view",
       handle: "task-fixture",
     })
+    await switchSession()
+    await page.getByText("No MCP tasks in this session.", { exact: true }).waitFor()
+    assert.equal(await page.getByRole("button", { name: "Request cancellation" }).count(), 0)
 
     await page.goto(`${url}/?disable=apps`)
     await question.waitFor({ state: "attached" })

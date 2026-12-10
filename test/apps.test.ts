@@ -3,6 +3,9 @@ import { test } from "node:test"
 import type { AppView } from "../src/apps/rpc.ts"
 import { call, context, discovery, http, mcp, prefix } from "./helpers.ts"
 import { allowedCsp, policy } from "../src/apps/csp.ts"
+import { fingerprint } from "../src/shared/client.ts"
+import type { Json } from "../src/shared/types.ts"
+import { version } from "../src/shared/version.ts"
 
 test("the suite reports unknown extensions and invalid options", async (t) => {
   await assert.rejects(context({ app: {} }).load(), /Unknown MCP extension "app"/)
@@ -56,7 +59,9 @@ test("the suite reports missing credentials in status checks", async (t) => {
     },
   ])
   await ctx.command("mcp-status", "")
-  assert.match(ctx.messages.at(-1)?.text ?? "", /"version": "0\.2\.1"[\s\S]*"client-credentials"/)
+  const command = JSON.parse(ctx.messages.at(-1)?.text ?? "")
+  assert.equal(command.version, version)
+  assert.ok(command.loaded.includes("client-credentials"))
 })
 
 test("App network policy intersects the resource declaration and configured exact HTTPS origins", () => {
@@ -94,7 +99,21 @@ test("Apps: server metadata, HTML, private result, visibility and session-bound 
         }
     }),
   )
-  const ctx = context({ apps: { servers: { charts: { url } } } })
+  const legacyView = {
+    server: "charts",
+    tool: "old-chart",
+    args: {},
+    result: { content: [] },
+    html: "<h1>Older chart</h1>",
+    binding: fingerprint({ url }),
+    sessionID: call.sessionID,
+  }
+  const legacy = `app:${fingerprint([process.cwd(), undefined])}:`
+  const store = new Map<string, Json>([
+    [`${legacy}older`, legacyView],
+    [`${legacy}removed`, { ...legacyView, server: "no-longer-configured" }],
+  ])
+  const ctx = context({ apps: { servers: { charts: { url } } } }, store)
   t.after(await ctx.load())
   const tools: { name: string }[] = JSON.parse(await ctx.run("mcp_apps_list", { server: "charts" }))
   assert.deepEqual(
@@ -107,8 +126,13 @@ test("Apps: server metadata, HTML, private result, visibility and session-bound 
   const listed = await ctx.rpc<{ views: { handle: string; title: string }[] }>("views", { sessionID: call.sessionID })
   assert.deepEqual(
     listed.views.map(({ handle, title }) => ({ handle, title })),
-    [{ handle: key.handle, title: "charts: chart" }],
+    [
+      { handle: key.handle, title: "charts: chart" },
+      { handle: "older", title: "charts: old-chart" },
+    ],
   )
+  assert.match((await ctx.rpc<AppView>("view", { ...key, handle: "older" })).html, /Older chart/)
+  await assert.rejects(ctx.rpc("view", { ...key, handle: "removed" }), /App not available/)
   assert.deepEqual(await ctx.rpc("views", { sessionID: "ses_other" }), { views: [] })
   const view = await ctx.rpc<AppView>("view", key)
   assert.equal(view.result._meta?.privateValue, "app-only-result")

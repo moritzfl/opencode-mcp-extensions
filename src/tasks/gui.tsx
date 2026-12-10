@@ -19,22 +19,32 @@ function focusQuestion() {
 function TasksPanel(props: PanelProps) {
   const [tasks, setTasks] = createSignal<TaskSummary[]>([])
   const [error, setError] = createSignal("")
-  const [busy, setBusy] = createSignal("")
+  const [cancelError, setCancelError] = createSignal("")
+  const [busy, setBusy] = createSignal(false)
+  let active: AbortController | undefined
   createEffect(() => {
     const session = props.session
     const location = session.location
+    setTasks([])
+    setError("")
+    setCancelError("")
+    setBusy(false)
     if (!location) return
     const rpc = session.server.client.rpc(TaskForms)
     const controller = new AbortController()
+    active = controller
     const options = { location, signal: controller.signal }
+    let revision = 0
     async function refresh() {
+      const current = ++revision
       try {
         const result = (await rpc.list({ sessionID: session.id }, options)) as { tasks: TaskSummary[] }
-        if (controller.signal.aborted) return
+        if (controller.signal.aborted || current !== revision) return
         setTasks(result.tasks)
         setError("")
       } catch (cause) {
-        if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause))
+        if (!controller.signal.aborted && current === revision)
+          setError(cause instanceof Error ? cause.message : String(cause))
       }
     }
     void refresh()
@@ -44,6 +54,7 @@ function TasksPanel(props: PanelProps) {
     })
     onCleanup(() => {
       controller.abort()
+      active = undefined
       clearInterval(timer)
       off()
     })
@@ -51,20 +62,25 @@ function TasksPanel(props: PanelProps) {
   const cancel = async (handle: string) => {
     const session = props.session
     const location = session.location
-    if (!location) return
-    setBusy(handle)
+    const signal = active?.signal
+    if (!location || !signal || busy()) return
+    setCancelError("")
+    setBusy(true)
     try {
-      await session.server.client.rpc(TaskForms).cancel({ sessionID: session.id, handle }, { location })
+      await session.server.client.rpc(TaskForms).cancel({ sessionID: session.id, handle }, { location, signal })
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause))
+      if (!signal.aborted) setCancelError(cause instanceof Error ? cause.message : String(cause))
     } finally {
-      setBusy("")
+      if (!signal.aborted) setBusy(false)
     }
   }
   return (
-    <div style="display:flex;flex-direction:column;gap:8px;height:100%;min-height:0">
+    <div style="display:flex;flex-direction:column;gap:8px;height:100%;min-height:0;overflow:auto">
       <Show when={error()}>
         <p role="status">{error()}</p>
+      </Show>
+      <Show when={cancelError()}>
+        <p role="status">{cancelError()}</p>
       </Show>
       <Show when={tasks().length} fallback={<p style="padding:12px;opacity:.7">No MCP tasks in this session.</p>}>
         <For each={tasks()}>
@@ -90,11 +106,11 @@ function TasksPanel(props: PanelProps) {
                     onClick={focusQuestion}
                     style="padding:3px 8px;cursor:pointer"
                   >
-                    Answer{task.forms ? ` (${task.forms})` : ""}
+                    Go to questions{task.forms ? ` (${task.forms})` : ""}
                   </button>
                   <button
                     type="button"
-                    disabled={terminal() || task.cancellationRequested || busy() === task.handle}
+                    disabled={terminal() || task.cancellationRequested || busy()}
                     onClick={() => void cancel(task.handle)}
                     style="padding:3px 8px;cursor:pointer"
                   >

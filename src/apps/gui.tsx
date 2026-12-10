@@ -8,7 +8,7 @@ import type { CallToolResult, ListToolsResult } from "@modelcontextprotocol/clie
 type Session = NonNullable<CodeBlockProps["session"]>
 type AppSummary = { handle: string; title: string; createdAt: number }
 
-function AppFrame(props: { session: Session; handle: string }) {
+function AppFrame(props: { session: Session; handle: string; panel?: boolean }) {
   const [error, setError] = createSignal("")
   let frame!: HTMLIFrameElement
   createEffect(() => {
@@ -55,7 +55,12 @@ function AppFrame(props: { session: Session; handle: string }) {
         title="MCP App"
         sandbox="allow-scripts"
         hidden={!!error()}
-        style="width:100%;height:100%;min-height:320px;border:0"
+        style={{
+          display: error() ? "none" : "block",
+          width: "100%",
+          height: props.panel ? "100%" : "320px",
+          border: 0,
+        }}
       />
     </div>
   )
@@ -70,30 +75,40 @@ function AppsPanel(props: PanelProps) {
   const [views, setViews] = createSignal<AppSummary[]>([])
   const [selected, setSelected] = createSignal("")
   const [error, setError] = createSignal("")
+  const [loading, setLoading] = createSignal(false)
   createEffect(() => {
     const session = props.session
     const location = session.location
+    setViews([])
+    setSelected("")
+    setError("")
     if (!location) return
     const rpc = session.server.client.rpc(Apps)
     const controller = new AbortController()
     const options = { location, signal: controller.signal }
+    let revision = 0
+    setLoading(true)
     async function refresh() {
+      const current = ++revision
       try {
         const result = (await rpc.views({ sessionID: session.id }, options)) as { views: AppSummary[] }
-        if (controller.signal.aborted) return
+        if (controller.signal.aborted || current !== revision) return
         setViews(result.views)
         setSelected((current) =>
           result.views.some((view) => view.handle === current) ? current : (result.views[0]?.handle ?? ""),
         )
         setError("")
       } catch (cause) {
-        if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause))
+        if (!controller.signal.aborted && current === revision)
+          setError(cause instanceof Error ? cause.message : String(cause))
+      } finally {
+        if (!controller.signal.aborted && current === revision) setLoading(false)
       }
     }
-    void refresh()
     const off = rpc.events.on("changed", ({ data }) => {
       if ((data as { sessionID?: string }).sessionID === session.id) void refresh()
     })
+    void refresh()
     onCleanup(() => {
       controller.abort()
       off()
@@ -104,7 +119,14 @@ function AppsPanel(props: PanelProps) {
       <Show when={error()}>
         <p role="status">{error()}</p>
       </Show>
-      <Show when={views().length} fallback={<p style="padding:12px;opacity:.7">No MCP Apps in this session.</p>}>
+      <Show
+        when={views().length}
+        fallback={
+          <Show when={!error()}>
+            <p style="padding:12px;opacity:.7">{loading() ? "Loading MCP Apps…" : "No MCP Apps in this session."}</p>
+          </Show>
+        }
+      >
         <div style="display:flex;gap:6px;overflow-x:auto;padding-bottom:4px">
           <For each={views()}>
             {(view) => (
@@ -129,7 +151,7 @@ function AppsPanel(props: PanelProps) {
           </For>
         </div>
         <div style="flex:1;min-height:0">
-          <AppFrame session={props.session} handle={selected()} />
+          <AppFrame session={props.session} handle={selected()} panel />
         </div>
       </Show>
     </div>

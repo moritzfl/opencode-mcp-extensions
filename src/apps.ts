@@ -14,16 +14,19 @@ import { allowedCsp } from "./apps/csp.ts"
 
 const extension = "io.modelcontextprotocol/ui"
 const descriptor = ({ name, description, inputSchema }: Tool) => ({ name, description, inputSchema })
-const stored = S.Struct({
+const summary = S.Struct({
   server: S.String,
   tool: S.String,
+  binding: S.String,
+  createdAt: S.optionalKey(S.Number),
+})
+const stored = S.Struct({
+  ...summary.fields,
   args: S.Record(S.String, S.Json),
   result: S.Record(S.String, S.Json),
   html: S.String,
   csp: S.optionalKey(S.JsonObject),
   sessionID: S.String,
-  binding: S.String,
-  createdAt: S.optionalKey(S.Number),
 })
 
 async function readView(client: Client, uri: string, origins: readonly string[], signal: AbortSignal) {
@@ -62,14 +65,15 @@ export default {
       { mimeTypes: [RESOURCE_MIME_TYPE] },
       { allowMissingLegacyDeclaration: true },
     )
-    const prefix = `app:${fingerprint([ctx.location.directory, ctx.location.workspaceID])}:`
+    const scope = fingerprint([ctx.location.directory, ctx.location.workspaceID])
+    const legacy = `app:${scope}:`
+    const viewKey = (handle: string) => `app-view:${scope}:${handle}`
+    const indexPrefix = (sessionID: string) => `app-index:${scope}:${fingerprint(sessionID)}:`
+    const matchesServer = (record: typeof summary.Type) =>
+      Object.hasOwn(config, record.server) && fingerprint(config[record.server]) === record.binding
     async function viewRecord({ handle, sessionID }: ViewKey) {
-      const record = await ctx.storage.get(prefix + handle)
-      if (
-        !S.is(stored)(record) ||
-        record.sessionID !== sessionID ||
-        fingerprint(pool.config(record.server)) !== record.binding
-      ) {
+      const record = (await ctx.storage.get(viewKey(handle))) ?? (await ctx.storage.get(legacy + handle))
+      if (!S.is(stored)(record) || record.sessionID !== sessionID || !matchesServer(record)) {
         throw new Error("App not available in this session.")
       }
       return record
@@ -82,23 +86,30 @@ export default {
       views: async (input) => {
         const { sessionID } = input as { sessionID: string }
         const views: { handle: string; title: string; createdAt: number }[] = []
+        const prefix = indexPrefix(sessionID)
+        const addView = (handle: string, value: typeof summary.Type) =>
+          views.push({ handle, title: `${value.server}: ${value.tool}`, createdAt: value.createdAt ?? 0 })
         let after: string | undefined
-        let scanned = 0
         do {
           const page = await ctx.storage.scan({ prefix, after, limit: 100 })
           for (const { key, value } of page.entries) {
-            scanned += 1
-            if (scanned > 2000) break
-            if (!S.is(stored)(value) || value.sessionID !== sessionID) continue
-            if (fingerprint(pool.config(value.server)) !== value.binding) continue
-            views.push({
-              handle: key.slice(prefix.length),
-              title: `${value.server}: ${value.tool}`,
-              createdAt: value.createdAt ?? 0,
-            })
+            if (!S.is(summary)(value) || !matchesServer(value)) continue
+            addView(key.slice(key.lastIndexOf(":") + 1), value)
           }
           after = page.next
-        } while (after && scanned <= 2000)
+        } while (after && views.length < 50)
+
+        if (views.length < 50) {
+          after = undefined
+          do {
+            const page = await ctx.storage.scan({ prefix: legacy, after, limit: 10 })
+            for (const { key, value } of page.entries) {
+              if (!S.is(stored)(value) || value.sessionID !== sessionID || !matchesServer(value)) continue
+              addView(key.slice(legacy.length), value)
+            }
+            after = page.next
+          } while (after)
+        }
         return { views: views.sort((a, b) => b.createdAt - a.createdAt).slice(0, 50) }
       },
       tools: async (input, { signal }) => {
@@ -164,19 +175,25 @@ export default {
           const text = visibleResult(result)
           if (result.isError) return { content: text }
           const handle = randomUUID()
+          const createdAt = Date.now()
+          const summary = { server, tool, binding: fingerprint(pool.config(server)), createdAt }
           await ctx.storage.set(
-            prefix + handle,
+            viewKey(handle),
             asJson({
-              server,
-              tool,
+              ...summary,
               args,
               result,
               ...view,
               sessionID: call.sessionID,
-              binding: fingerprint(pool.config(server)),
-              createdAt: Date.now(),
             }),
           )
+          try {
+            const sort = String(Number.MAX_SAFE_INTEGER - createdAt).padStart(16, "0")
+            await ctx.storage.set(`${indexPrefix(call.sessionID)}${sort}:${handle}`, asJson(summary))
+          } catch (error) {
+            await ctx.storage.remove(viewKey(handle)).catch(() => {})
+            throw error
+          }
           void apps.events.emit("changed", { sessionID: call.sessionID }).catch(() => {})
           return { content: `\`\`\`mcp-app\n${handle}\n\`\`\`\n\n${text}` }
         },

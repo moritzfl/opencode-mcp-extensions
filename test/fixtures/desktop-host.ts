@@ -49,16 +49,19 @@ export async function mount() {
       document.body.dataset.taskReply = JSON.stringify(input)
       return {}
     },
-    list: async () => ({
-      tasks: [
-        {
-          handle: "task-fixture",
-          server: "review",
-          tool: "report",
-          status: "input_required",
-          forms: 1,
-        },
-      ],
+    list: async ({ sessionID }: { sessionID: string }) => ({
+      tasks:
+        sessionID === "ses_view"
+          ? [
+              {
+                handle: "task-fixture",
+                server: "review",
+                tool: "report",
+                status: "input_required",
+                forms: 1,
+              },
+            ]
+          : [],
     }),
     cancel: async (input: unknown) => {
       document.body.dataset.taskCancel = JSON.stringify(input)
@@ -75,8 +78,11 @@ export async function mount() {
     }),
     call: async ({ name }: { name: string }) => ({ content: [{ type: "text", text: `${name} OK` }] }),
     tools: async () => ({ tools: [] }),
-    views: async () => ({
-      views: [{ handle: "01234567-aaaa-4444-8888-000000000000", title: "Fixture App", createdAt: 1 }],
+    views: async ({ sessionID }: { sessionID: string }) => ({
+      views:
+        sessionID === "ses_view"
+          ? [{ handle: "01234567-aaaa-4444-8888-000000000000", title: "Fixture App", createdAt: 1 }]
+          : [],
     }),
     events: { on: () => () => {} },
   }
@@ -97,6 +103,10 @@ export async function mount() {
     },
   }
   const props = { language: "mcp-app", code: "01234567-aaaa-4444-8888-000000000000", session }
+  const [sessionID, setSessionID] = solid.createSignal(session.id)
+  document.addEventListener("fixture-switch-session", () => {
+    setSessionID((id) => (id === session.id ? "ses_empty" : session.id))
+  })
   const params = new URLSearchParams(location.search)
   const disabled = params.get("disable")
   let panel: ((p: unknown) => JSX.Element) | undefined
@@ -119,7 +129,14 @@ export async function mount() {
   const panelID = params.get("panel")
   if (panelID && panel)
     web.render(
-      () => panel!({ tab: { id: panelID, title: panelID === "apps" ? "MCP Apps" : "MCP Tasks" }, session, screen: {} }),
+      () =>
+        panel!({
+          tab: { id: panelID, title: panelID === "apps" ? "MCP Apps" : "MCP Tasks" },
+          get session() {
+            return { ...session, id: sessionID() }
+          },
+          screen: {},
+        }),
       document.body,
     )
 }

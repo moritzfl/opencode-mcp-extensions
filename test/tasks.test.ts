@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import type { Json } from "../src/shared/types.ts"
 import { questionAnswer, questionForm, requestCode } from "../src/tasks/choices.ts"
-import type { PendingForms, TaskForm } from "../src/tasks/rpc.ts"
+import type { PendingForms, TaskForm, TaskSummary } from "../src/tasks/rpc.ts"
 import { context, discovery, http, mcp, prefix, until } from "./helpers.ts"
 
 const labels = { yes: "Yes", no: "No" }
@@ -71,7 +71,14 @@ test("durable task: detach, restore, human input, completion and session isolati
   const after = polls()
   await until(() => polls() >= after + 2)
   assert.deepEqual(restored.messages, [])
-  await restored.run("mcp_task_cancel", { handle })
+  await assert.rejects(restored.rpc("cancel", { handle, sessionID: "ses_other" }), /Unknown task/)
+  await Promise.all([
+    restored.run("mcp_task_cancel", { handle }),
+    restored.rpc("cancel", { handle, sessionID: "ses_fixture" }),
+  ])
+  assert.equal(methods.filter((method) => method === "tasks/cancel").length, 1)
+  const pending = await restored.rpc<{ tasks: TaskSummary[] }>("list", { sessionID: "ses_fixture" })
+  assert.equal(pending.tasks[0]?.cancellationRequested, true)
   await restored.command("mcp-task-answer", `${handle} go {"action":"accept","content":{}}`)
   await until(() => restored.messages.some((m) => m.text.includes("Report completed")))
   assert.equal(store.size, 0)
