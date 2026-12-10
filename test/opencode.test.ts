@@ -37,7 +37,7 @@ async function service(
     OPENCODE_DISABLE_MODELS_FETCH: "1",
     npm_config_registry: options.registry,
   }
-  const child = spawn(cli!, ["serve", "--hostname", "127.0.0.1", "--port", "0"], {
+  const child = spawn(cli!, ["--print-logs", "serve", "--hostname", "127.0.0.1", "--port", "0"], {
     env,
     cwd: directory,
     stdio: ["ignore", "pipe", "pipe"],
@@ -52,13 +52,20 @@ async function service(
   const stopped = once(child, "close")
   const stop = async () => {
     child.kill()
-    await stopped
+    const deadline = setTimeout(() => child.kill("SIGKILL"), 5000).unref()
+    try {
+      await stopped
+    } finally {
+      clearTimeout(deadline)
+    }
   }
   t.after(async () => {
     await stop()
     if (!options.home) await rm(home, { recursive: true, force: true })
   })
-  const url = await until(() => log.match(/https?:\/\/127\.0\.0\.1:\d+/)?.[0], 15000)
+  const url = await until(() => log.match(/https?:\/\/127\.0\.0\.1:\d+/)?.[0], 15000).catch((cause) => {
+    throw new Error(`OpenCode did not start:\n${log.slice(-3000)}`, { cause })
+  })
   async function api<T>(path: string, payload?: unknown): Promise<T> {
     const endpoint = new URL(path, url)
     endpoint.searchParams.set("location[directory]", directory)
@@ -74,7 +81,7 @@ async function service(
     if (!res.ok) throw new Error(`${path} HTTP ${res.status}: ${(await res.text()).slice(0, 250)}`)
     return (res.status === 204 ? undefined : await res.json()) as T
   }
-  return { api, home, stop }
+  return { api, home, stop, log: () => log.slice(-5000) }
 }
 
 const mcpFlags = (process.env.TEST_MCP_FLAGS ?? "mcp_skills").split(",").filter(Boolean)
@@ -143,8 +150,15 @@ for (const [profile, settings] of Object.entries(profiles)) {
         (await get<ServerList>("/api/mcp")).data.some((s) => s.name === "probe" && s.status.status === "connected"),
       )
       assert.ok(methods.includes("server/discover"))
-      const expected =
-        profile === "experimental" ? { [prefix + "events"]: {}, [prefix + "skills"]: {} } : { [prefix + "events"]: {} }
+      const experimental = profile === "experimental"
+      const skills = !mcpFlags.includes("mcp_skills") || experimental
+      const expected = {
+        [prefix + "events"]: {},
+        ...(skills ? { [prefix + "skills"]: {} } : {}),
+        ...(experimental && mcpFlags.includes("mcp_apps")
+          ? { [prefix + "ui"]: { mimeTypes: ["text/html;profile=mcp-app"] } }
+          : {}),
+      }
       assert.ok(advertised.length, "No client extension capabilities observed")
       t.diagnostic(
         `OpenCode ${version}, ${profile}, no third-party plugins: ${JSON.stringify(Object.assign({}, ...advertised))}`,
@@ -152,9 +166,9 @@ for (const [profile, settings] of Object.entries(profiles)) {
       for (const extensions of advertised) assert.deepEqual(extensions, expected)
       const registered = async () =>
         (await get<{ data: { id: string }[] }>("/api/skill")).data.some((s) => s.id === "probe:probe")
-      if (profile === "experimental") await until(registered)
+      if (skills) await until(registered)
       else assert.equal(await registered(), false, "MCP Skills now available with default flags")
-      assert.equal(methods.includes("skills/list"), profile === "experimental")
+      assert.equal(methods.includes("skills/list"), skills)
       assert.deepEqual([...new Set(paths)], ["/mcp"])
     },
   )
@@ -175,13 +189,13 @@ type PluginInfo = {
   state: { status: string; error?: string }
 }
 type Bundle = { data: { code: string; revision: string; options: unknown } }
-function loadSuite(api: Service["api"], version?: string, target = latest) {
+function loadSuite(service: Service, version?: string, target = latest) {
   return until(async () => {
-    const { data } = await api<{ data: PluginInfo[] }>("/api/plugin")
+    const { data } = await service.api<{ data: PluginInfo[] }>("/api/plugin")
     const plugin = data.find(
       (item) => item.id === suite || (item.source.type === "package" && item.source.target === target),
     )
-    if (plugin?.state.status === "failed") assert.fail(JSON.stringify(plugin))
+    if (plugin?.state.status === "failed") assert.fail(`${JSON.stringify(plugin)}\n${service.log()}`)
     if (plugin?.state.status !== "active") return
     if (!version || (plugin.source.type === "package" && plugin.source.version === version)) return plugin
   }, 15000)
@@ -238,7 +252,7 @@ test(
       tarball && packedVersion ? await npmRegistry(t, suite, [{ version: packedVersion, tarball }]) : undefined
     const targetPackage = registry ? latest : resolve(".")
     const idle = await service(t, { plugins: [{ package: targetPackage }] }, { registry: registry?.url })
-    const plugin = await loadSuite(idle.api)
+    const plugin = await loadSuite(idle)
     assert.deepEqual(plugin.features, { server: true, gui: true })
     if (registry) {
       assert.deepEqual(plugin.source, { type: "package", target: latest, version: packedVersion })
@@ -264,7 +278,7 @@ test(
       { home: idle.home, registry: registry?.url },
     )
     const get = enabled.api
-    await loadSuite(get)
+    await loadSuite(enabled)
     const changed = await gui(get)
     assert.notEqual(changed.revision, initial.revision)
     assert.deepEqual(changed.options, configured)
@@ -298,12 +312,13 @@ test(
       tasks: false,
       events: false,
     }
-    const { api: getDisabled, stop } = await service(
+    const disabledHost = await service(
       t,
       { plugins: [{ package: targetPackage, options: onlyApps }] },
       { home: idle.home, registry: registry?.url },
     )
-    await loadSuite(getDisabled)
+    const { api: getDisabled, stop } = disabledHost
+    await loadSuite(disabledHost)
     const disabled = await gui(getDisabled)
     assert.notEqual(disabled.revision, changed.revision)
     assert.deepEqual(disabled.options, onlyApps)
@@ -329,7 +344,7 @@ test(
     ])
     const latestConfig = { plugins: [{ package: latest, options: { tasks: false } }] }
     const first = await service(t, latestConfig, { registry: registry.url })
-    const before = await loadSuite(first.api, packedVersion)
+    const before = await loadSuite(first, packedVersion)
     assert.deepEqual(before.source, { type: "package", target: latest, version: packedVersion })
     const { data: oldGui } = await first.api<Bundle>(`/api/plugin/gui?id=${suite}`)
     await first.stop()
@@ -337,14 +352,14 @@ test(
     registry.promote(updateVersion!)
     const pinnedTarget = `${suite}@${packedVersion}`
     const pin = await service(t, { plugins: [{ package: pinnedTarget }] }, { registry: registry.url })
-    const pinned = await loadSuite(pin.api, packedVersion, pinnedTarget)
+    const pinned = await loadSuite(pin, packedVersion, pinnedTarget)
     assert.deepEqual(pinned.source, { type: "package", target: pinnedTarget, version: packedVersion })
     const checked = await pin.api<{ data: PluginInfo[] }>("/api/plugin/check", { target: pinnedTarget })
     assert.deepEqual(checked.data.find((item) => item.id === suite)?.source, pinned.source)
 
     const following = await service(t, latestConfig, { home: first.home, registry: registry.url })
     try {
-      await loadSuite(following.api, updateVersion)
+      await loadSuite(following, updateVersion)
       const checkedLatest = await following.api<{ data: PluginInfo[] }>("/api/plugin/check", { target: latest })
       const source = checkedLatest.data.find((item) => item.id === suite)?.source
       assert.equal(source?.type, "package")
