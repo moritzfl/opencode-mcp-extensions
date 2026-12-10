@@ -65,6 +65,16 @@ test(
     // The sandbox proxy must not add its own scrollbar around the App.
     assert.equal(await sandbox.locator("html").evaluate((root) => root.scrollHeight - root.clientHeight), 0)
 
+    // Desktop detaches the cached timeline without disposing its Solid components.
+    const switchSession = () => page.evaluate(() => document.dispatchEvent(new Event("fixture-switch-session")))
+    const originalFrame = (await page.locator("iframe").elementHandle())!
+    await switchSession()
+    assert.equal(await page.locator("iframe").count(), 0)
+    await switchSession()
+    await app.getByText("detail OK", { exact: true }).waitFor({ timeout: 10000 })
+    assert.equal(await originalFrame.evaluate((frame) => frame.isConnected), false)
+    await originalFrame.dispose()
+
     const question = page.locator("body[data-task-form]")
     await question.waitFor({ state: "attached" })
     const form = JSON.parse((await question.getAttribute("data-task-form"))!)
@@ -89,7 +99,6 @@ test(
     await fixtureButton.click()
     const panelSandbox = page.frameLocator("iframe")
     await panelSandbox.frameLocator("iframe").getByText("detail OK", { exact: true }).waitFor({ timeout: 10000 })
-    const switchSession = () => page.evaluate(() => document.dispatchEvent(new Event("fixture-switch-session")))
     await switchSession()
     await page.getByText("No MCP Apps in this session.", { exact: true }).waitFor()
     assert.equal(await page.locator("iframe").count(), 0)

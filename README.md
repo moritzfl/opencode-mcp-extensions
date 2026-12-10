@@ -284,12 +284,12 @@ creation is reported to the caller.
 the assistant include the returned `mcp-app` fenced block verbatim in its reply. OpenCode Desktop renders that block in
 the conversation; the generic tool row does not display the interactive view. TUI and standalone web users can ask for
 the text summary. If the model omits the fence, use **Open MCP Apps** in the command palette or the **+** panel menu to
-reopen recent views from the session. The view receives the original input and private result metadata. Calls from the
-view are restricted to app-visible tools on the originating server and checked against the session's normal tool
-permissions. Views run in an opaque-origin iframe behind a separate sandbox proxy. Bundled scripts, styles and data
-assets work by default. For external assets or APIs, set `options.apps.allowedOrigins` to exact HTTPS origins, e.g.
-`["https://assets.example.com"]`; only origins also requested by the resource's CSP are granted. Device permissions and
-host navigation are disabled.
+reopen recent views from the session. When you return to a session tab, inline Apps reload with their original input and
+private result metadata. Unsaved changes inside the App may reset. Calls from the view are restricted to app-visible
+tools on the originating server and checked against the session's normal tool permissions. Views run in an opaque-origin
+iframe behind a separate sandbox proxy. Bundled scripts, styles and data assets work by default. For external assets or
+APIs, set `options.apps.allowedOrigins` to exact HTTPS origins, e.g. `["https://assets.example.com"]`; only origins also
+requested by the resource's CSP are granted. Device permissions and host navigation are disabled.
 
 ![Inline Scenario Modeler in OpenCode Desktop showing 5% growth and $63.4K projected end MRR](docs/screenshots/01-scenario-modeler.png)
 

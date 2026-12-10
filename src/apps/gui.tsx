@@ -66,11 +66,6 @@ function AppFrame(props: { session: Session; handle: string; panel?: boolean }) 
   )
 }
 
-function View(props: CodeBlockProps) {
-  const handle = props.code.trim()
-  return props.session ? <AppFrame session={props.session} handle={handle} /> : undefined
-}
-
 function AppsPanel(props: PanelProps) {
   const [views, setViews] = createSignal<AppSummary[]>([])
   const [selected, setSelected] = createSignal("")
@@ -186,10 +181,17 @@ export default Plugin.define({
     })
     ctx.add(CodeBlock, {
       languages: ["mcp-app"],
-      render: (props) =>
-        /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(props.code.trim()) && props.session ? (
-          <View {...props} />
-        ) : undefined,
+      render: (props) => {
+        const handle = props.code.trim()
+        if (!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(handle) || !props.session) return
+        // Desktop can detach a cached timeline without disposing it. Its old
+        // iframe loses its browsing context, so mount a new one on return.
+        return (
+          <Show when={props.session?.key === ctx.sessions.current()?.key && props.session}>
+            {(session) => <AppFrame session={session()} handle={handle} />}
+          </Show>
+        )
+      },
     })
   },
 })

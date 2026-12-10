@@ -33,6 +33,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Remember acknowledged task replies across restarts so stale server snapshots do not reopen answered questions.
 - Check negotiated Apps and Tasks support and list their available tools when probing MCP server status.
+- Restore inline MCP Apps when returning to a session tab in OpenCode Desktop.
 - A broken extension configuration no longer prevents the other extensions from loading.
 - The first interactive SSO sign-in creates the token cache directory before taking its lock.
 

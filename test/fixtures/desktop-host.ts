@@ -88,6 +88,7 @@ export async function mount() {
   }
   const session = {
     id: "ses_view",
+    key: "fixture\nses_view",
     location: { directory: "/project" },
     server: {
       connected: true,
@@ -103,9 +104,19 @@ export async function mount() {
     },
   }
   const props = { language: "mcp-app", code: "01234567-aaaa-4444-8888-000000000000", session }
-  const [sessionID, setSessionID] = solid.createSignal(session.id)
+  const otherSession = { ...session, id: "ses_empty", key: "fixture\nses_empty" }
+  const [activeSession, setActiveSession] = solid.createSignal(session)
+  const timeline = document.createElement("section")
+  const placeholder = document.createComment("timeline")
+  document.body.append(timeline, placeholder)
   document.addEventListener("fixture-switch-session", () => {
-    setSessionID((id) => (id === session.id ? "ses_empty" : session.id))
+    if (activeSession() === session) {
+      timeline.remove()
+      setActiveSession(otherSession)
+    } else {
+      placeholder.before(timeline)
+      setActiveSession(session)
+    }
   })
   const params = new URLSearchParams(location.search)
   const disabled = params.get("disable")
@@ -115,11 +126,11 @@ export async function mount() {
     plugin.setup({
       options: disabled ? { [disabled]: false } : {},
       signal: new AbortController().signal,
-      sessions: { current: () => session },
+      sessions: { current: activeSession },
       t: (key: string) => plugin.i18n?.en[key] ?? key,
       add: (token: symbol, block: unknown) => {
         const value = block as { id?: string; render: (p: never) => JSX.Element }
-        if (token === CodeBlock && !params.get("panel")) web.render(() => value.render(props as never), document.body)
+        if (token === CodeBlock && !params.get("panel")) web.render(() => value.render(props as never), timeline)
         if (token === Style) document.body.dataset.taskStyle = "true"
         if (token === Panel && value.id === (params.get("panel") ?? "apps"))
           panel = value.render as (p: unknown) => JSX.Element
@@ -133,7 +144,7 @@ export async function mount() {
         panel!({
           tab: { id: panelID, title: panelID === "apps" ? "MCP Apps" : "MCP Tasks" },
           get session() {
-            return { ...session, id: sessionID() }
+            return activeSession()
           },
           screen: {},
         }),
