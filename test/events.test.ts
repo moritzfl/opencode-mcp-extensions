@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { createHmac, randomBytes, randomUUID } from "node:crypto"
-import { readFile } from "node:fs/promises"
+import { readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createServer, type AddressInfo } from "node:net"
@@ -57,13 +57,19 @@ function signed(data: unknown, secret: Buffer, id = "sub-1") {
 
 test("status probe lists upstream event types", async (t) => {
   const url = await http(t, (req, res) =>
-    mcp(req, res, (method) => {
+    mcp(req, res, (method, params) => {
       if (method === "server/discover") return discovery(capabilities.extensions)
       if (method === "events/list")
         return {
           events: [
-            { name: "build", delivery: ["poll"], inputSchema: { type: "object" }, payloadSchema: { type: "object" } },
+            {
+              name: params.cursor ? "alert" : "build",
+              delivery: [params.cursor ? "webhook" : "poll"],
+              inputSchema: { type: "object" },
+              payloadSchema: { type: "object" },
+            },
           ],
+          ...(params.cursor ? {} : { nextCursor: "second" }),
         }
     }),
   )
@@ -74,12 +80,13 @@ test("status probe lists upstream event types", async (t) => {
   }
   const check = status.checks.find((item) => item.extension === "mcp-events" && item.stage === "events")
   assert.equal(check?.status, "ok")
-  assert.match(check?.message ?? "", /1 event types \(poll\)/)
+  assert.match(check?.message ?? "", /2 event types \(poll, webhook\)/)
 })
 
 test("poll relay advances the cursor only after the last event of a batch", async (t) => {
   const positions: (string | null)[] = []
   const statusFile = join(tmpdir(), `opencode-mcp-events-status-${randomUUID()}.json`)
+  t.after(() => rm(statusFile, { force: true }))
   const previousStatus = process.env.OPENCODE_MCP_EVENTS_STATUS
   process.env.OPENCODE_MCP_EVENTS_STATUS = statusFile
   t.after(() => {
@@ -124,31 +131,25 @@ test("poll relay advances the cursor only after the last event of a batch", asyn
   const status = await until(async () => {
     try {
       const value = JSON.parse(await readFile(statusFile, "utf8")) as {
-        eventTypes?: { name: string }[]
         lastEventAt?: string
+        lastEventName?: string
+        lastPollAt?: string
       }
-      return value.lastEventAt ? value : undefined
+      return value.lastEventAt && value.lastPollAt ? value : undefined
     } catch {
       return undefined
     }
   })
-  assert.deepEqual(
-    status.eventTypes?.map(({ name }) => name),
-    ["build"],
-  )
+  assert.equal(status.lastEventName, "build")
 })
 
 test("webhook receiver verifies raw deliveries and pre-registration challenges", async (t) => {
-  let verifications = 0,
-    delivered = 0
+  let verifications = 0
   const listener = await receiver(
     { publicBase: "https://example.org/hooks/", port: 0 },
     {
       onVerification: () => {
         verifications += 1
-      },
-      onDelivery: () => {
-        delivered += 1
       },
     },
   )
@@ -166,7 +167,6 @@ test("webhook receiver verifies raw deliveries and pre-registration challenges",
   assert.equal((await fetch(url, signed({ eventId: "1" }, route.route.secret))).status, 204)
   assert.equal(deliveries, 1)
   assert.equal(verifications, 1)
-  assert.equal(delivered, 1)
 })
 
 test("webhook-only server: signed handshake, delivery, lease renewal and unsubscribe through push relay", async (t) => {

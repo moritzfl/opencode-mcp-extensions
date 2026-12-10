@@ -15,7 +15,7 @@ import {
   occurrence,
   pollResult,
   eventType,
-  eventList,
+  listEventTypes,
   subscribeParams,
   type EventRequest,
   type EventStream,
@@ -62,11 +62,6 @@ const listener =
       updateStatus({
         webhook: { state: "verified", verifiedAt: new Date().toISOString(), port: config.webhook!.port },
       }),
-    onDelivery: (data) =>
-      updateStatus({
-        lastEventAt: new Date().toISOString(),
-        lastEventName: String(data.name ?? data.type ?? "event"),
-      }),
   }))
 const availableMode = (type: typeof eventType.Type) => {
   if (listener && type.delivery.includes("webhook") && (config.prefer === "webhook" || !type.delivery.includes("poll")))
@@ -77,28 +72,15 @@ const availableMode = (type: typeof eventType.Type) => {
 async function list(signal: AbortSignal) {
   const client = await pool.get("remote")
   if (client.getProtocolEra() !== "modern") throw new Error("Events requires MCP 2026-07-28.")
-  const types = []
-  let next: string | undefined
-  for (let page = 0; page < 100; page++) {
-    const result = await client.request({ method: "events/list", params: next ? { cursor: next } : {} }, eventList, {
-      signal,
-    })
-    for (const type of result.events) {
-      if (!availableMode(type)) continue
-      try {
-        argumentHeaders(type.inputSchema, {})
-      } catch {
-        continue
-      }
-      types.push(type)
+  return (await listEventTypes(client, signal)).filter((type) => {
+    if (!availableMode(type)) return false
+    try {
+      argumentHeaders(type.inputSchema, {})
+      return true
+    } catch {
+      return false
     }
-    next = result.nextCursor
-    if (!next) {
-      void updateStatus({ eventTypes: types.map(({ name, delivery }) => ({ name, delivery })) })
-      return types
-    }
-  }
-  throw new Error("Oversized Events catalog.")
+  })
 }
 
 async function follow(id: string | number, params: typeof subscribeParams.Type, abort: AbortController) {
@@ -138,6 +120,7 @@ async function follow(id: string | number, params: typeof subscribeParams.Type, 
       if (event.name !== type.name || (await payload(event.data)).issues) throw new Error("Invalid event payload.")
       await notify("event", { ...event, cursor: value })
       position = value
+      void updateStatus({ lastEventAt: new Date().toISOString(), lastEventName: event.name })
     },
   }
   const client = await pool.get("remote")
@@ -161,15 +144,7 @@ async function follow(id: string | number, params: typeof subscribeParams.Type, 
         await stream.active(batch.events.length ? position : batch.cursor, batch.truncated)
       for (const [index, event] of batch.events.entries())
         await stream.event(event, index === batch.events.length - 1 ? batch.cursor : position)
-      void updateStatus({
-        lastPollAt: new Date().toISOString(),
-        ...(batch.events.length
-          ? {
-              lastEventAt: new Date().toISOString(),
-              lastEventName: batch.events[batch.events.length - 1]!.name,
-            }
-          : {}),
-      })
+      void updateStatus({ lastPollAt: new Date().toISOString() })
       if (!batch.events.length && position !== batch.cursor) {
         await notify("heartbeat", { cursor: batch.cursor })
         position = batch.cursor
@@ -221,6 +196,8 @@ downstream.onmessage = async (frame) => {
     running.set(id, abort)
     try {
       await follow(id, S.decodeUnknownSync(subscribeParams)(params), abort)
+    } catch (error) {
+      if (!abort.signal.aborted) throw error
     } finally {
       running.delete(id)
     }
@@ -235,5 +212,6 @@ downstream.onclose = async () => {
   for (const abort of running.values()) abort.abort()
   await listener?.close()
   await pool.close()
+  await statusWrite
 }
 await downstream.start()

@@ -35,7 +35,6 @@ export async function receiver(
   config: { publicBase: string; port: number },
   hooks: {
     onVerification?: () => void | Promise<void>
-    onDelivery?: (data: Record<string, unknown>) => void | Promise<void>
   } = {},
 ) {
   const routes = new Map<string, Route>()
@@ -83,7 +82,6 @@ export async function receiver(
         return
       }
       await route.deliver(data)
-      await hooks.onDelivery?.(data)
       res.writeHead(204).end()
     } catch {
       if (!res.headersSent) res.writeHead(400).end()

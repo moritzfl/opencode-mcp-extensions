@@ -45,11 +45,13 @@ export default {
         disabled.push(name)
         continue
       }
+      const before = probes.length
       try {
         const cleanup = await extension.setup({ ...ctx, options })
         if (cleanup) cleanups.push(cleanup)
         loaded.push(name)
       } catch (error) {
+        probes.length = before
         const detail = message(error)
         failed.push({ extension: name, error: detail })
         console.error(`MCP extension "${name}" failed to load: ${detail}`)
@@ -57,20 +59,23 @@ export default {
     }
 
     async function snapshot(live: boolean, signal: AbortSignal) {
-      const checks: Check[] = []
-      for (const diagnostic of probes) {
-        try {
-          checks.push(...(await diagnostic.run({ live, signal })))
-        } catch (error) {
-          checks.push({
-            extension: diagnostic.extension,
-            stage: "status",
-            status: "error",
-            message: message(error),
-          })
-        }
-      }
-      return { version, loaded, disabled, failed, checks }
+      const results = await Promise.all(
+        probes.map(async (diagnostic): Promise<Check[]> => {
+          try {
+            return await diagnostic.run({ live, signal })
+          } catch (error) {
+            return [
+              {
+                extension: diagnostic.extension,
+                stage: "status",
+                status: "error",
+                message: message(error),
+              },
+            ]
+          }
+        }),
+      )
+      return { version, loaded, disabled, failed, checks: results.flat() }
     }
 
     await ctx.tool.transform((editor) =>

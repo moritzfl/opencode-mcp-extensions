@@ -1,5 +1,5 @@
 import { Schema as S } from "effect"
-import type { StandardSchemaV1 } from "@modelcontextprotocol/client"
+import type { Client, StandardSchemaV1 } from "@modelcontextprotocol/client"
 import { address, remote, text } from "../shared/config.ts"
 
 const webhook = S.Struct({
@@ -28,6 +28,24 @@ export const eventType = S.Struct({
 export const eventList = S.toStandardSchemaV1(
   S.Struct({ events: S.Array(eventType), nextCursor: S.optionalKey(S.String) }),
 )
+
+export async function listEventTypes(client: Client, signal: AbortSignal) {
+  const types: (typeof eventType.Type)[] = []
+  const seen = new Set<string>()
+  let next: string | undefined
+  for (let page = 0; page < 100; page++) {
+    const result = await client.request({ method: "events/list", params: next ? { cursor: next } : {} }, eventList, {
+      signal,
+    })
+    types.push(...result.events)
+    next = result.nextCursor
+    if (!next) return types
+    if (seen.has(next)) throw new Error("Events catalog returned a repeated cursor.")
+    seen.add(next)
+  }
+  throw new Error("Oversized Events catalog.")
+}
+
 export const pollResult = S.toStandardSchemaV1(
   S.Struct({
     events: S.Array(occurrence),
