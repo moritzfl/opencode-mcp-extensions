@@ -173,7 +173,7 @@ permissions; later connections refresh silently. The scope must include `openid`
 tokens. This signs in an existing IdP account; it does not create IdP accounts or register the IdP client. Use
 `acrValues`, `loginHint`, `prompt` and `maxAge` in `idpLogin` when the IdP needs a specific authentication context or
 account hint. Set `"mode": "device"` for headless or SSH hosts; the plugin prints the verification URL and code and
-polls the token endpoint. The SSO cache uses an OS keychain key with an encrypted cache file by default; set
+polls the token endpoint using PKCE. The SSO cache uses an OS keychain key with an encrypted cache file by default; set
 `idpLogin.cache` to `keychain` to require it, or `file` for the legacy plaintext file. On Linux, Secret Service can be
 provided by KeePassXC. Omit `idpClientId` to use dynamic client registration when the IdP publishes a registration
 endpoint; dynamic registration requires browser mode. An HTTPS `idpClientId` can be a Client ID Metadata Document URL
@@ -335,7 +335,7 @@ other configured mode is used when only that one is available.
 `bun run test` builds the plugin and tests against mocked MCP, authorization, and webhook endpoints on loopback. Set
 `TEST_OPENCODE` to an OpenCode binary matching the SDK version in [`package.json`](package.json) to also test on a clean
 host. Set `TEST_CHROMIUM` to a Chrome or Chromium executable to test the compiled Desktop bundle in a browser. Set
-`TEST_KEYCHAIN=1` to run the native OS keychain probe; CI does this on macOS and Windows.
+`TEST_KEYCHAIN=1` to run the native OS keychain probe; CI does this on macOS, Windows, and Linux with Secret Service.
 
 ```sh
 bun run typecheck

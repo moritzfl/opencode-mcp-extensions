@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
+import { inflateRawSync } from "node:zlib"
 import { Constants, IdentityProvider, ServiceProvider } from "samlify"
 import { exchangeRefreshForJag, exchangeSamlAssertion, samlJwtGrant, samlLogin } from "../src/auth/saml.ts"
 import type { Enterprise } from "../src/shared/config.ts"
@@ -116,66 +117,89 @@ test("SAML login configuration requires an entry point, SP entity and certificat
   const decode = S.decodeUnknownSync(auth, strict)
   const base = config("https://idp.example.com/token")
   assert.equal(decode(base).type, "enterprise-auth")
+  const { idpClientId: _, ...withoutClient } = base
+  assert.throws(() => decode(withoutClient), /SAML login requires idpClientId/)
   assert.throws(() => decode({ ...base, idpLogin: { ...base.idpLogin, entryPoint: undefined } }), /entryPoint/)
   assert.throws(
     () => decode({ ...base, idpLogin: { ...base.idpLogin, certificate: undefined, certificateFile: undefined } }),
     /certificate/,
   )
+  assert.throws(
+    () => decode({ ...base, idpLogin: { ...base.idpLogin, acsUrl: "https://sp.example.com/acs" } }),
+    /loopback SAML ACS/,
+  )
 })
 
-test("SAML login validates a signed response and exchanges the assertion", async (t) => {
-  const cert = await readFile("test/fixtures/saml-idp-cert.pem", "utf8")
-  const key = await readFile("test/fixtures/saml-idp-key.pem", "utf8")
-  let exchange: URLSearchParams | undefined
-  const endpoint = await http(t, async (req, res) => {
-    exchange = new URLSearchParams(await body(req))
-    json(res, {
-      access_token: "saml-refresh",
-      token_type: "N_A",
-      issued_token_type: "urn:ietf:params:oauth:token-type:refresh_token",
+for (const encrypted of [false, true]) {
+  test(`SAML login validates a ${encrypted ? "signed and encrypted" : "signed"} assertion for its request`, async (t) => {
+    const cert = await readFile("test/fixtures/saml-idp-cert.pem", "utf8")
+    const key = await readFile("test/fixtures/saml-idp-key.pem", "utf8")
+    let exchange: URLSearchParams | undefined
+    const endpoint = await http(t, async (req, res) => {
+      exchange = new URLSearchParams(await body(req))
+      json(res, {
+        access_token: "saml-refresh",
+        token_type: "N_A",
+        issued_token_type: "urn:ietf:params:oauth:token-type:refresh_token",
+      })
     })
-  })
-  process.env.SAML_CLIENT_SECRET = "idp-secret"
-  t.after(() => delete process.env.SAML_CLIENT_SECRET)
-  const idp = IdentityProvider({
-    entityID: "https://idp.example.com",
-    signingCert: cert,
-    privateKey: key,
-    singleSignOnService: [{ Binding: Constants.namespace.binding.redirect, Location: "https://idp.example.com/sso" }],
-    singleLogoutService: [{ Binding: Constants.namespace.binding.redirect, Location: "https://idp.example.com/slo" }],
-  })
-  const value: Enterprise = {
-    ...config(`${endpoint}/token`),
-    idpLogin: {
-      ...config(`${endpoint}/token`).idpLogin!,
-      certificate: cert,
-      entryPoint: "https://idp.example.com/sso",
-      spEntityId: "https://sp.example.com",
-      audience: "https://sp.example.com",
-      validateInResponseTo: "never",
-      wantAssertionsSigned: true,
-    },
-  }
-  const refresh = await samlLogin(value, {
-    timeoutMs: 10000,
-    onSamlAuthorize: async (url, acs) => {
-      const relayState = new URL(url).searchParams.get("RelayState")!
-      const sp = ServiceProvider({
-        entityID: "https://sp.example.com",
-        assertionConsumerService: [{ Binding: Constants.namespace.binding.post, Location: acs.href }],
+    process.env.SAML_CLIENT_SECRET = "idp-secret"
+    t.after(() => delete process.env.SAML_CLIENT_SECRET)
+    const idp = IdentityProvider({
+      entityID: "urn:fixture:identity-provider",
+      signingCert: cert,
+      privateKey: key,
+      isAssertionEncrypted: encrypted,
+      singleSignOnService: [{ Binding: Constants.namespace.binding.redirect, Location: "https://idp.example.com/sso" }],
+      singleLogoutService: [{ Binding: Constants.namespace.binding.redirect, Location: "https://idp.example.com/slo" }],
+    })
+    let decryptionKeyFile: string | undefined
+    if (encrypted) {
+      const directory = await mkdtemp(join(tmpdir(), "opencode-mcp-saml-key-"))
+      t.after(() => rm(directory, { recursive: true, force: true }))
+      decryptionKeyFile = join(directory, "sp-key.pem")
+      await writeFile(decryptionKeyFile, key, { mode: 0o600 })
+    }
+    const value: Enterprise = {
+      ...config(`${endpoint}/token`),
+      idpLogin: {
+        ...config(`${endpoint}/token`).idpLogin!,
+        certificate: cert,
+        idpEntityId: "urn:fixture:identity-provider",
+        entryPoint: "https://idp.example.com/sso",
+        spEntityId: "https://sp.example.com",
+        audience: "https://sp.example.com",
         wantAssertionsSigned: true,
-      })
-      const response = await idp.createLoginResponse(sp, { extract: {} }, "post", { email: "user@example.com" })
-      const result = await fetch(acs, {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ SAMLResponse: response.context, RelayState: relayState }),
-      })
-      assert.equal(result.status, 200)
-    },
+        ...(decryptionKeyFile ? { decryptionKeyFile } : {}),
+      },
+    }
+    const refresh = await samlLogin(value, {
+      timeoutMs: 10000,
+      onSamlAuthorize: async (url, acs) => {
+        const relayState = url.searchParams.get("RelayState")!
+        const requestXml = inflateRawSync(Buffer.from(url.searchParams.get("SAMLRequest")!, "base64")).toString()
+        const id = /\bID="([^"]+)"/.exec(requestXml)?.[1]
+        assert.ok(id)
+        const sp = ServiceProvider({
+          entityID: "https://sp.example.com",
+          assertionConsumerService: [{ Binding: Constants.namespace.binding.post, Location: acs.href }],
+          wantAssertionsSigned: true,
+          ...(encrypted ? { encryptCert: cert } : {}),
+        })
+        const response = await idp.createLoginResponse(sp, { extract: { request: { id } } }, "post", {
+          email: "user@example.com",
+        })
+        const result = await fetch(acs, {
+          method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ SAMLResponse: response.context, RelayState: relayState }),
+        })
+        assert.equal(result.status, 200)
+      },
+    })
+    assert.equal(refresh, "saml-refresh")
+    assert.equal(exchange?.get("subject_token_type"), "urn:ietf:params:oauth:token-type:saml2")
+    assert.equal(exchange?.get("requested_token_type"), "urn:ietf:params:oauth:token-type:refresh_token")
+    assert.match(Buffer.from(exchange!.get("subject_token")!, "base64").toString("utf8"), /<saml:Assertion/)
   })
-  assert.equal(refresh, "saml-refresh")
-  assert.equal(exchange?.get("subject_token_type"), "urn:ietf:params:oauth:token-type:saml2")
-  assert.equal(exchange?.get("requested_token_type"), "urn:ietf:params:oauth:token-type:refresh_token")
-  assert.match(Buffer.from(exchange!.get("subject_token")!, "base64").toString("utf8"), /<saml:Assertion/)
-})
+}

@@ -15,7 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   or `/mcp-status [probe]`.
 - Start an enterprise SSO sign-in with `/mcp-sso-login` and remove the cached identity with `/mcp-sso-logout`.
 - Pass `acrValues`, `loginHint`, `prompt` and `maxAge` to the enterprise OIDC authorization request.
-- Support the OIDC device authorization flow for headless and SSH hosts with `idpLogin.mode: "device"`.
+- Support the OIDC device authorization flow with PKCE for headless and SSH hosts with `idpLogin.mode: "device"`.
 - Protect the enterprise SSO cache with a key in the OS keychain and AES-256-GCM encryption. `idpLogin.cache` can
   require the keychain or keep the legacy file; Linux prefers Secret Service and KeePassXC can supply it.
 - Reopen recent App views from the **MCP Apps** side panel even when the assistant omits the `mcp-app` fence.
@@ -25,8 +25,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Fall back to the OS keychain for absent `secretEnv`, `privateKeyEnv`, `idpSecretEnv` and `headersFromEnv` values.
 - Register the enterprise IdP client dynamically when `idpClientId` is omitted, or use an HTTPS Client ID Metadata
   Document URL where the IdP supports it.
-- Sign in to a SAML-only IdP with a browser POST flow, validate the assertion, and exchange it for a refresh token then
-  an ID-JAG.
+- Sign in to a SAML-only IdP with a browser POST flow. Validate signed assertions addressed to the local callback,
+  including encrypted ones, then exchange the assertion for a refresh token and an ID-JAG.
 
 ### Fixed
 

@@ -32,15 +32,14 @@ function staticIdentity(config: Enterprise): Identity {
   return identity
 }
 
-function provider(config: Auth, fetchFn: FetchLike, options: { allowInteractive?: boolean }) {
+type TransportOptions = { allowInteractive?: boolean; signal?: AbortSignal }
+
+function provider(config: Auth, fetchFn: FetchLike, options: TransportOptions) {
+  const login = { allowLogin: options.allowInteractive !== false, signal: options.signal }
   const common = { clientId: config.clientId, scope: config.scope, expectedIssuer: config.issuer }
   if (config.type === "enterprise-auth") {
     const saml = config.idpLogin?.mode === "saml"
-    const identity = saml
-      ? undefined
-      : config.idpLogin
-        ? interactiveIdentity(config, { allowLogin: options.allowInteractive !== false })
-        : staticIdentity(config)
+    const identity = saml ? undefined : config.idpLogin ? interactiveIdentity(config, login) : staticIdentity(config)
     return new CrossAppAccessProvider({
       ...common,
       clientSecret: env(config.secretEnv),
@@ -48,11 +47,11 @@ function provider(config: Auth, fetchFn: FetchLike, options: { allowInteractive?
         if (new URL(authorizationServerUrl).href !== new URL(config.issuer).href)
           throw new Error("Unexpected MCP authorization server.")
         if (saml)
-          return samlJwtGrant(
-            config,
-            { allowLogin: options.allowInteractive !== false },
-            { audience: config.issuer, resource: resourceUrl, scope: config.scope ?? scope },
-          )
+          return samlJwtGrant(config, login, {
+            audience: config.issuer,
+            resource: resourceUrl,
+            scope: config.scope ?? scope,
+          })
         if (!identity) throw new Error("Missing enterprise identity.")
         const idToken = await identity()
         const idpClientId = await identity.clientId()
@@ -82,7 +81,7 @@ function provider(config: Auth, fetchFn: FetchLike, options: { allowInteractive?
   return new ClientCredentialsProvider({ ...common, clientSecret: env(config.secretEnv!) })
 }
 
-export function httpTransport(config: Remote, options: { allowInteractive?: boolean } = {}) {
+export function httpTransport(config: Remote, options: TransportOptions = {}) {
   const url = endpoint(config.url)
   const issuer = config.auth && endpoint(config.auth.issuer)
   const idp = config.auth?.type === "enterprise-auth" ? endpoint(config.auth.idpTokenEndpoint) : undefined
@@ -103,7 +102,12 @@ export function httpTransport(config: Remote, options: { allowInteractive?: bool
       throw new Error("OAuth discovery referenced an unconfigured origin.")
     }
     if (init.body instanceof URLSearchParams && !isIssuer && !isIdp) throw new Error("Unexpected token endpoint.")
-    return fetch(input, { ...init, redirect: "error" })
+    const requestSignal = init.signal ?? (input instanceof Request ? input.signal : undefined)
+    const signal =
+      options.signal && requestSignal
+        ? AbortSignal.any([options.signal, requestSignal])
+        : (options.signal ?? requestSignal)
+    return fetch(input, { ...init, redirect: "error", signal })
   }
   return new StreamableHTTPClientTransport(url, {
     ...(config.auth ? { authProvider: provider(config.auth, fetchFn, options) } : {}),

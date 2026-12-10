@@ -8,7 +8,7 @@ import { Schema as S } from "effect"
 import { authExtensions } from "../src/auth/transport.ts"
 import { probeAuth } from "../src/auth/diagnostic.ts"
 import type { KeyStore } from "../src/auth/keychain.ts"
-import { cachedIdentity, forgetIdentity, interactiveIdentity } from "../src/auth/sso.ts"
+import { cachedIdentity, forgetIdentity, interactiveIdentity, tokenCache } from "../src/auth/sso.ts"
 import { auth, strict, type Enterprise } from "../src/shared/config.ts"
 import { body, context, discovery, distFile, http, json, mcp, prefix, stdio } from "./helpers.ts"
 
@@ -398,12 +398,50 @@ test("plaintext SSO cache migrates to an encrypted cache", async (t) => {
       },
     }),
   )
-  const identity = await cachedIdentity(config, { cacheFile, keyStore })
-  assert.equal(identity.state, "valid")
-  assert.equal(identity.storage, "keychain")
+  const identities = await Promise.all(Array.from({ length: 5 }, () => cachedIdentity(config, { cacheFile, keyStore })))
+  for (const identity of identities) {
+    assert.equal(identity.state, "valid")
+    assert.equal(identity.storage, "keychain")
+  }
   assert.ok(await readFile(`${cacheFile}.enc`, "utf8"))
   await assert.rejects(readFile(cacheFile, "utf8"), /ENOENT/)
   assert.ok(key)
+})
+
+test("auto cache falls back if the keychain opens an entry but cannot read it", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "opencode-mcp-sso-unavailable-"))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const cacheFile = join(directory, "identity.json")
+  const keyStore: KeyStore = {
+    kind: "memory",
+    async get() {
+      throw new Error("Keychain is locked")
+    },
+    async set() {
+      assert.fail("Keychain is locked")
+    },
+    async remove() {
+      return false
+    },
+  }
+  const config: Enterprise = {
+    type: "enterprise-auth",
+    issuer: "https://resource.example.com",
+    clientId: "resource-client",
+    secretEnv: "UNUSED_RESOURCE_SECRET",
+    idpTokenEndpoint: "https://idp.example.com/token",
+    idpClientId: "sso-client",
+    idpLogin: { issuer: "https://idp.example.com" },
+  }
+  const cache = tokenCache(config)
+  const options = { cacheFile, keyStore }
+  assert.equal(await cache.exclusive(options, () => cache.write(options, undefined)), "file")
+  assert.equal((await cachedIdentity(config, options)).storage, "file")
+  const required = tokenCache({ ...config, idpLogin: { ...config.idpLogin!, cache: "keychain" } })
+  await assert.rejects(
+    required.exclusive(options, () => required.readAndMigrate(options)),
+    /OS keychain/,
+  )
 })
 
 test("enterprise auth accepts exactly one identity source", () => {
@@ -639,6 +677,8 @@ test("auth proxy uses a cached interactive SSO identity", async (t) => {
   assert.deepEqual(
     checks.map(({ stage, status }) => ({ stage, status })),
     [
+      { stage: "credential", status: "ok" },
+      { stage: "credential", status: "ok" },
       { stage: "identity", status: "ok" },
       { stage: "mcp", status: "ok" },
     ],

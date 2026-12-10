@@ -24,6 +24,7 @@ import { decryptCache, encryptCache, newCacheKey, type EncryptedCache } from "./
 import { keychainStore, type KeyStore } from "./keychain.ts"
 
 const LOGIN_TIMEOUT_MS = 5 * 60_000
+export const TOKEN_REQUEST_TIMEOUT_MS = 15_000
 const EXPIRY_SKEW_SECONDS = 60
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"])
 
@@ -48,6 +49,7 @@ export interface LoginOptions {
   /** Test hook: receives the SAML AuthnRequest URL and the local ACS URL. */
   onSamlAuthorize?: (url: URL, acsUrl: URL) => void | Promise<void>
   timeoutMs?: number
+  signal?: AbortSignal
   /** Refuse to start a browser flow when no cached identity is available. */
   allowLogin?: boolean
 }
@@ -71,7 +73,7 @@ function cacheFile(login: Login, clientId: string) {
   return join(directory, "opencode-mcp-extensions", `sso-${cacheId(login, clientId)}.json`)
 }
 
-function openBrowser(url: URL) {
+export function openBrowser(url: URL) {
   const [command, args] =
     process.platform === "darwin"
       ? ["open", [url.href]]
@@ -87,12 +89,14 @@ function openBrowser(url: URL) {
   }
 }
 
-function allowedFetch(issuedBy: URL, tokenEndpoint: URL): FetchLike {
+function allowedFetch(issuedBy: URL, tokenEndpoint: URL, signal?: AbortSignal): FetchLike {
   return (input, init = {}) => {
     const target = endpoint(input instanceof Request ? input.url : input.toString())
     if (target.origin !== issuedBy.origin && target.href !== tokenEndpoint.href)
       throw new Error("The identity provider referenced an unconfigured origin.")
-    return fetch(input, { ...init, redirect: "error" })
+    const deadline = AbortSignal.timeout(TOKEN_REQUEST_TIMEOUT_MS)
+    const signals = [deadline, ...(signal ? [signal] : []), ...(init.signal ? [init.signal] : [])]
+    return fetch(input, { ...init, redirect: "error", signal: AbortSignal.any(signals) })
   }
 }
 
@@ -108,9 +112,13 @@ async function callbackServer(requested: URL | undefined, state: string, timeout
     fail = reject
   })
   const server = createServer((request, response) => {
-    const url = new URL(request.url ?? "/", "http://127.0.0.1")
-    if (request.method !== "GET" || url.pathname !== configured.pathname) {
+    const url = URL.parse(request.url ?? "/", "http://127.0.0.1")
+    if (request.method !== "GET" || url?.pathname !== configured.pathname) {
       response.writeHead(404, { "content-type": "text/plain; charset=utf-8" }).end("Not found.")
+      return
+    }
+    if (url.searchParams.get("state") !== state) {
+      response.writeHead(400, { "content-type": "text/plain; charset=utf-8" }).end("Invalid sign-in response.")
       return
     }
     const error = url.searchParams.get("error")
@@ -122,8 +130,7 @@ async function callbackServer(requested: URL | undefined, state: string, timeout
       return
     }
     const code = url.searchParams.get("code")
-    const receivedState = url.searchParams.get("state")
-    if (!code || receivedState !== state) {
+    if (!code) {
       response.writeHead(400, { "content-type": "text/plain; charset=utf-8" }).end("Invalid sign-in response.")
       fail?.(new Error("The identity provider returned an invalid sign-in response."))
       return
@@ -138,7 +145,7 @@ async function callbackServer(requested: URL | undefined, state: string, timeout
   })
 
   server.listen(
-    Number(configured.port || 0),
+    Number(configured.port || 80),
     configured.hostname === "localhost" ? "127.0.0.1" : configured.hostname.replace(/^\[|\]$/g, ""),
   )
   await new Promise<void>((resolve, reject) => {
@@ -152,6 +159,7 @@ async function callbackServer(requested: URL | undefined, state: string, timeout
 
   const timer = setTimeout(() => fail?.(new Error("Timed out waiting for the identity provider sign-in.")), timeoutMs)
   timer.unref()
+  void result.catch(() => {})
 
   return {
     url,
@@ -194,7 +202,7 @@ function idToken(tokens: StoredTokens | undefined, issuer: string, clientId: str
   if (!sameIssuer(claims.iss, issuer)) throw new Error("The identity provider returned an ID token for another issuer.")
   const values = audience(claims)
   if (!values.includes(clientId)) throw new Error("The identity provider returned an ID token for another client.")
-  if (values.length > 1 && claims.azp !== clientId)
+  if ((values.length > 1 || claims.azp !== undefined) && claims.azp !== clientId)
     throw new Error("The identity provider returned an ID token authorized for another party.")
   if (typeof claims.exp !== "number" || claims.exp <= Date.now() / 1000 + EXPIRY_SKEW_SECONDS)
     throw new Error("The identity provider returned an expired ID token.")
@@ -226,16 +234,26 @@ export function tokenCache(config: Enterprise) {
 
 export async function cachedIdentity(config: Enterprise, options: LoginOptions = {}): Promise<CachedIdentity> {
   if (!config.idpLogin) return { state: "missing", refreshable: false, storage: "file" }
-  const cache = new TokenCache(config.idpLogin, config.idpClientId ?? "dynamic")
+  const cache = tokenCache(config)
+  const cached = (await cache.needsMigration(options))
+    ? await cache.exclusive(options, () => cache.readAndMigrate(options))
+    : await cache.read(options)
   const storage = await cache.storage(options)
-  const cached = await cache.read(options)
   const clientId = config.idpClientId ?? cached?.client?.client_id
   const tokens = cached?.tokens
   const refreshable = Boolean(tokens?.refresh_token)
   if (!tokens?.id_token || !clientId) return { state: refreshable ? "refreshable" : "missing", refreshable, storage }
   try {
+    if (config.idpLogin.mode === "saml") return { state: refreshable ? "refreshable" : "missing", refreshable, storage }
     const claims = decodeClaims(tokens.id_token)
-    if (typeof claims.exp !== "number") return { state: "invalid", refreshable, storage }
+    if (typeof claims.exp !== "number" || !sameIssuer(claims.iss, endpoint(config.idpLogin.issuer).href))
+      return { state: "invalid", refreshable, storage }
+    const audiences = audience(claims)
+    if (
+      !audiences.includes(clientId) ||
+      ((audiences.length > 1 || claims.azp !== undefined) && claims.azp !== clientId)
+    )
+      return { state: "invalid", refreshable, storage }
     const expiresAt = new Date(claims.exp * 1000).toISOString()
     return {
       state: claims.exp > Date.now() / 1000 + EXPIRY_SKEW_SECONDS ? "valid" : "expired",
@@ -250,7 +268,8 @@ export async function cachedIdentity(config: Enterprise, options: LoginOptions =
 
 export async function forgetIdentity(config: Enterprise, options: LoginOptions = {}) {
   if (!config.idpLogin) return false
-  return new TokenCache(config.idpLogin, config.idpClientId ?? "dynamic").remove(options)
+  const cache = tokenCache(config)
+  return cache.exclusive(options, () => cache.remove(options))
 }
 
 async function readJson<T>(file: string): Promise<T | undefined> {
@@ -307,8 +326,15 @@ export class TokenCache {
 
   async storage(options: LoginOptions): Promise<"keychain" | "file"> {
     if (this.mode(options) === "file") return "file"
-    if (await exists(this.paths(options).encrypted)) return "keychain"
-    return this.store(options) ? "keychain" : "file"
+    return (await exists(this.paths(options).encrypted)) ? "keychain" : "file"
+  }
+
+  async needsMigration(options: LoginOptions) {
+    return (
+      this.mode(options) !== "file" &&
+      !(await exists(this.paths(options).encrypted)) &&
+      (await exists(this.paths(options).file))
+    )
   }
 
   async read(options: LoginOptions): Promise<Cache | undefined> {
@@ -326,15 +352,12 @@ export class TokenCache {
       }
     }
 
-    const value = this.validate(await readJson<Cache>(file))
-    if (!value) return
-    if (this.mode(options) !== "file") {
-      try {
-        if ((await this.write(options, value.tokens, value.client)) === "keychain") await rm(file, { force: true })
-      } catch (error) {
-        if (this.mode(options) === "keychain") throw error
-      }
-    }
+    return this.validate(await readJson<Cache>(file))
+  }
+
+  async readAndMigrate(options: LoginOptions) {
+    const value = await this.read(options)
+    if (value && (await this.needsMigration(options))) await this.write(options, value.tokens, value.client)
     return value
   }
 
@@ -354,16 +377,22 @@ export class TokenCache {
       return "file"
     }
     const store = this.store(options)
-    if (!store) {
-      if (this.mode(options) === "keychain")
-        throw new Error("No persistent OS keychain is available. Set idpLogin.cache to file or enable Secret Service.")
+    const alreadyEncrypted = await exists(encrypted)
+    let key: string
+    try {
+      if (!store) throw new Error("No persistent OS keychain is available.")
+      const saved = await store.get()
+      if (saved) key = saved
+      else {
+        if (alreadyEncrypted) throw new Error("The SSO cache key is missing from the OS keychain.")
+        key = newCacheKey()
+        await store.set(key)
+      }
+    } catch (error) {
+      if (alreadyEncrypted || this.mode(options) === "keychain")
+        throw new Error("Could not access the OS keychain for the SSO cache.", { cause: error })
       await this.atomic(file, value, 0o600)
       return "file"
-    }
-    let key = await store.get()
-    if (!key) {
-      key = newCacheKey()
-      await store.set(key)
     }
     await this.atomic(encrypted, JSON.stringify(encryptCache(value, key, this.aad())), 0o600)
     await rm(file, { force: true })
@@ -373,8 +402,12 @@ export class TokenCache {
   private async atomic(file: string, value: string, mode: number) {
     await mkdir(dirname(file), { recursive: true, mode: 0o700 })
     const temporary = `${file}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`
-    await writeFile(temporary, value, { mode })
-    await rename(temporary, file)
+    try {
+      await writeFile(temporary, value, { mode, flag: "wx" })
+      await rename(temporary, file)
+    } finally {
+      await rm(temporary, { force: true }).catch(() => {})
+    }
   }
 
   async remove(options: LoginOptions) {
@@ -382,27 +415,25 @@ export class TokenCache {
     const removed = (await exists(file)) || (await exists(encrypted))
     await rm(file, { force: true })
     await rm(encrypted, { force: true })
-    if (this.mode(options) !== "file")
+    if (this.mode(options) !== "file" || removed)
       await this.store(options)
         ?.remove()
         .catch(() => {})
     return removed
   }
 
-  async exclusiveToken(options: LoginOptions, run: () => Promise<string>): Promise<string> {
+  async exclusive<T>(options: LoginOptions, run: () => Promise<T>): Promise<T> {
     const { lock } = this.paths(options)
     await mkdir(dirname(lock), { recursive: true, mode: 0o700 })
     const started = Date.now()
     const timeout = options.timeoutMs ?? LOGIN_TIMEOUT_MS
     for (;;) {
+      options.signal?.throwIfAborted()
       let handle
       try {
         handle = await open(lock, "wx", 0o600)
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
-        const cached = await this.read(options)
-        const token = validToken(cached?.tokens, this.login.issuer, this.clientId)
-        if (token) return token
         try {
           const pid = Number((await readFile(lock, "utf8")).trim())
           if (Number.isInteger(pid) && pid > 0) {
@@ -414,18 +445,14 @@ export class TokenCache {
                 continue
               }
             }
-          }
-        } catch {}
-        try {
-          const info = await stat(lock)
-          if (Date.now() - info.mtimeMs > timeout + 60_000) {
+          } else if (Date.now() - (await stat(lock)).mtimeMs > timeout + 60_000) {
             await rm(lock, { force: true })
             continue
           }
         } catch {}
         if (Date.now() - started > timeout + 60_000)
           throw new Error("Timed out waiting for another OpenCode sign-in to finish.")
-        await delay(250)
+        await delay(250, undefined, { signal: options.signal })
         continue
       }
       try {
@@ -454,8 +481,8 @@ export function interactiveIdentity(config: Enterprise, options: LoginOptions = 
     : undefined
   const issuer = endpoint(loginConfig.issuer)
   const tokenEndpoint = endpoint(config.idpTokenEndpoint)
-  const fetchFn = allowedFetch(issuer, tokenEndpoint)
-  const cache = new TokenCache(loginConfig, config.idpClientId ?? "dynamic")
+  const fetchFn = allowedFetch(issuer, tokenEndpoint, options.signal)
+  const cache = tokenCache(config)
   const timeout = options.timeoutMs ?? LOGIN_TIMEOUT_MS
   const open = options.open ?? openBrowser
   const scope = scopes(loginConfig)
@@ -498,7 +525,13 @@ export function interactiveIdentity(config: Enterprise, options: LoginOptions = 
       throw new Error("The identity provider does not publish a device authorization endpoint.")
     const authorization = endpoint(deviceEndpoint)
     const idpClient = requireClient()
-    const deviceRequest = new URLSearchParams({ client_id: idpClient.client_id, scope })
+    const verifier = randomBytes(32).toString("base64url")
+    const deviceRequest = new URLSearchParams({
+      client_id: idpClient.client_id,
+      scope,
+      code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+      code_challenge_method: "S256",
+    })
     if (secret) deviceRequest.set("client_secret", secret)
     const response = await fetchFn(authorization, {
       method: "POST",
@@ -507,26 +540,42 @@ export function interactiveIdentity(config: Enterprise, options: LoginOptions = 
     })
     const data = (await response.json().catch(() => undefined)) as Record<string, unknown> | undefined
     if (!response.ok || !data)
-      throw new Error(`The identity provider rejected the device authorization request (HTTP ${response.status}).`)
+      throw new Error(
+        `The identity provider rejected the device authorization request (HTTP ${response.status})${
+          typeof data?.error === "string" ? `: ${data.error}` : "."
+        }`,
+      )
     const deviceCode = data.device_code
     const userCode = data.user_code
     const verificationUri = data.verification_uri
     if (typeof deviceCode !== "string" || typeof userCode !== "string" || typeof verificationUri !== "string")
       throw new Error("The identity provider returned an invalid device authorization response.")
-    const target = new URL(
+    const target = endpoint(
       typeof data.verification_uri_complete === "string" ? data.verification_uri_complete : verificationUri,
     )
+    const lifetime = data.expires_in ?? 600
+    const pollInterval = data.interval ?? 5
+    if (
+      typeof lifetime !== "number" ||
+      !Number.isFinite(lifetime) ||
+      lifetime <= 0 ||
+      typeof pollInterval !== "number" ||
+      !Number.isFinite(pollInterval) ||
+      pollInterval <= 0
+    )
+      throw new Error("The identity provider returned invalid device authorization timing.")
+    const deadline = Date.now() + Math.min(timeout, lifetime * 1000)
     console.error(`Open this URL to sign in to ${issuer.href} and enter code ${userCode}:\n${target.href}`)
     await open(target)
-    const deadline = Date.now() + Math.min(timeout, Number(data.expires_in ?? 600) * 1000)
-    let interval = Math.max(1, Number(data.interval ?? 5))
+    let interval = Math.max(1, pollInterval)
     for (;;) {
+      await delay(Math.max(0, Math.min(interval * 1000, deadline - Date.now())))
       if (Date.now() >= deadline) throw new Error("Timed out waiting for the identity provider sign-in.")
-      await delay(interval * 1000)
       const poll = new URLSearchParams({
         grant_type: "urn:ietf:params:oauth:grant-type:device_code",
         device_code: deviceCode,
         client_id: idpClient.client_id,
+        code_verifier: verifier,
       })
       if (secret) poll.set("client_secret", secret)
       const result = await fetchFn(tokenEndpoint, {
@@ -587,6 +636,7 @@ export function interactiveIdentity(config: Enterprise, options: LoginOptions = 
       if (loginConfig.loginHint) authorizationUrl.searchParams.set("login_hint", loginConfig.loginHint)
       if (loginConfig.prompt) authorizationUrl.searchParams.set("prompt", loginConfig.prompt)
       if (loginConfig.maxAge !== undefined) authorizationUrl.searchParams.set("max_age", String(loginConfig.maxAge))
+      endpoint(authorizationUrl.href)
       console.error(`Open this URL to sign in to ${issuer.href}:\n${authorizationUrl.href}`)
       await open(authorizationUrl)
       const result = await callback.wait()
@@ -607,16 +657,18 @@ export function interactiveIdentity(config: Enterprise, options: LoginOptions = 
 
   async function resolve(): Promise<string> {
     const cached = await cache.read(options)
-    if (!client && cached?.client) client = cached.client
+    if (!config.idpClientId) client = cached?.client
     const current = client ? validToken(cached?.tokens, issuer.href, client.client_id) : undefined
-    if (current) return current
+    if (current && !(await cache.needsMigration(options))) return current
 
-    return cache.exclusiveToken(options, async () => {
-      const latest = await cache.read(options)
-      if (!client && latest?.client) client = latest.client
+    return cache.exclusive(options, async () => {
+      const latest = await cache.readAndMigrate(options)
+      if (!config.idpClientId) client = latest?.client
       const valid = client ? validToken(latest?.tokens, issuer.href, client.client_id) : undefined
       if (valid) return valid
 
+      if (!latest?.tokens?.refresh_token && options.allowLogin === false)
+        throw new Error("SSO sign-in required. Run /mcp-sso-login first.")
       const issuerMetadata = await discover()
       if (client && latest?.tokens?.refresh_token) {
         const idpClient = client
@@ -645,8 +697,8 @@ export function interactiveIdentity(config: Enterprise, options: LoginOptions = 
               error.code === OAuthErrorCode.UnauthorizedClient)
           ))
             throw error
-          console.error(`SSO token refresh failed; starting a new sign-in. ${String(error)}`)
-          await cache.write(options, undefined, config.idpClientId ? undefined : idpClient)
+          if (!config.idpClientId && error.code !== OAuthErrorCode.InvalidGrant) client = undefined
+          await cache.write(options, undefined, config.idpClientId ? undefined : client)
         }
       }
 

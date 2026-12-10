@@ -4,8 +4,8 @@ import { Schema as S } from "effect"
 import { registerProbe } from "../shared/diagnostics.ts"
 import { address, auth, serverName, strict, type Auth } from "../shared/config.ts"
 import { probeAuth } from "./diagnostic.ts"
-import { samlLogin } from "./saml.ts"
-import { forgetIdentity, interactiveIdentity, tokenCache } from "./sso.ts"
+import { cacheSamlLogin } from "./saml.ts"
+import { forgetIdentity, interactiveIdentity } from "./sso.ts"
 
 export function authPlugin(type: Auth["type"]) {
   const entry = S.Struct({
@@ -22,6 +22,22 @@ export function authPlugin(type: Auth["type"]) {
       for (const definition of Object.values(definitions)) {
         if (definition.auth.type !== type) throw new Error(`Expected ${type} authentication.`)
       }
+      const proxy = fileURLToPath(new URL("./proxy.js", import.meta.url))
+      await ctx.mcp.transform((editor) => {
+        for (const name of Object.keys(definitions))
+          if (editor.get(name)) throw new Error(`MCP server name "${name}" is already in use.`)
+        for (const [name, { url, auth, codemode, protocol }] of Object.entries(definitions)) {
+          editor.set(name, {
+            type: "local",
+            command: ["node", proxy],
+            ...(codemode !== undefined ? { codemode } : {}),
+            ...(protocol !== undefined ? { protocol } : {}),
+            // Contains only configuration and names of secret sources. The helper
+            // resolves the actual credentials in its own process.
+            environment: { OPENCODE_MCP_AUTH_CONFIG: JSON.stringify({ url, auth }) },
+          })
+        }
+      })
       const extension = `mcp-${type}`
       registerProbe(ctx, {
         extension,
@@ -53,17 +69,8 @@ export function authPlugin(type: Auth["type"]) {
             execute: async ({ sessionID, prompt }) => {
               const { name, auth } = select(prompt.text)
               await ctx.permission.assert({ sessionID, action: "mcp_sso_login", resources: [name] })
-              if (auth.idpLogin?.mode === "saml") {
-                const refresh = await samlLogin(auth)
-                await tokenCache(auth).write(
-                  {},
-                  {
-                    access_token: refresh,
-                    token_type: "N_A",
-                    refresh_token: refresh,
-                  },
-                )
-              } else await interactiveIdentity(auth)()
+              if (auth.idpLogin?.mode === "saml") await cacheSamlLogin(auth)
+              else await interactiveIdentity(auth)()
               await ctx.session.synthetic({
                 sessionID,
                 text: `Signed in to ${name} with ${auth.idpLogin!.issuer}.`,
@@ -87,21 +94,6 @@ export function authPlugin(type: Auth["type"]) {
           })
         })
       }
-      const proxy = fileURLToPath(new URL("./proxy.js", import.meta.url))
-      await ctx.mcp.transform((editor) => {
-        for (const [name, { url, auth, codemode, protocol }] of Object.entries(definitions)) {
-          if (editor.get(name)) throw new Error(`MCP server name "${name}" is already in use.`)
-          editor.set(name, {
-            type: "local",
-            command: ["node", proxy],
-            ...(codemode !== undefined ? { codemode } : {}),
-            ...(protocol !== undefined ? { protocol } : {}),
-            // Contains only configuration and names of secret sources. The helper
-            // resolves the actual credentials in its own process.
-            environment: { OPENCODE_MCP_AUTH_CONFIG: JSON.stringify({ url, auth }) },
-          })
-        }
-      })
     },
   } satisfies Plugin.Plugin
 }

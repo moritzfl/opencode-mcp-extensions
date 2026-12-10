@@ -69,12 +69,9 @@ export const login = S.Struct({
 })
   .check(
     S.makeFilter((v) => {
-      if (!v.redirectUri) return true
-      const url = new URL(v.redirectUri)
-      return (
-        (url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) ||
-        "Use an HTTP loopback redirect URI."
-      )
+      if (v.redirectUri && !isLoopbackCallback(v.redirectUri))
+        return "Use an HTTP loopback redirect URI without a query."
+      if (v.acsUrl && !isLoopbackCallback(v.acsUrl)) return "Use an HTTP loopback SAML ACS URL without a query."
     }),
   )
   .check(
@@ -96,9 +93,21 @@ export const login = S.Struct({
       (v) =>
         v.mode !== "saml" ||
         Boolean(v.wantAssertionsSigned || v.wantAuthnResponseSigned) ||
-        v.wantAssertionsSigned === undefined,
+        v.wantAssertionsSigned === undefined ||
+        "Require either signed SAML assertions or signed SAML responses.",
     ),
   )
+  .check(
+    S.makeFilter(
+      (v) => !(v.decryptionKeyEnv && v.decryptionKeyFile) || "Set either decryptionKeyEnv or decryptionKeyFile.",
+    ),
+  )
+
+function isLoopbackCallback(value: string) {
+  const url = URL.parse(value)
+  return url?.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) && !url.search
+}
+
 export const enterprise = S.Struct({
   type: S.Literal("enterprise-auth"),
   ...common,
@@ -127,7 +136,11 @@ export const enterprise = S.Struct({
   )
   .check(
     S.makeFilter(
-      (v) => v.idpLogin?.mode !== "device" || Boolean(v.idpClientId) || "Device login requires idpClientId.",
+      (v) =>
+        !v.idpLogin?.mode ||
+        v.idpLogin.mode === "browser" ||
+        Boolean(v.idpClientId) ||
+        `${v.idpLogin.mode === "saml" ? "SAML" : "Device"} login requires idpClientId.`,
     ),
   )
 export const auth = S.Union([credentials, enterprise])
@@ -150,9 +163,15 @@ export type Enterprise = typeof enterprise.Type
 export type Login = typeof login.Type
 export const strict = { onExcessProperty: "error" } as const
 
+export function credential(name: string) {
+  const value = Object.hasOwn(process.env, name) ? process.env[name] : undefined
+  if (value) return { value, source: "environment" as const }
+  const stored = keychainPassword(`secret:${name}`)
+  if (stored) return { value: stored, source: "OS keychain" as const }
+}
+
 export function env(name: string) {
-  if (Object.hasOwn(process.env, name) && process.env[name]) return process.env[name]!
-  const keychain = keychainPassword(`secret:${name}`)
-  if (keychain) return keychain
+  const found = credential(name)
+  if (found) return found.value
   throw new Error(`Missing environment variable ${name}.`)
 }

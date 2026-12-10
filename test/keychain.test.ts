@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { test } from "node:test"
 import { keychainStore } from "../src/auth/keychain.ts"
+import { probeAuth } from "../src/auth/diagnostic.ts"
 import { env } from "../src/shared/config.ts"
 
 test("the OS keychain stores and removes a secret", { skip: !process.env.TEST_KEYCHAIN }, async () => {
@@ -24,6 +25,18 @@ test("an absent environment secret falls back to the OS keychain", { skip: !proc
   try {
     await store.set("from-keychain")
     assert.equal(env(name), "from-keychain")
+    const checks = await probeAuth(
+      "test",
+      "fixture",
+      {
+        url: "https://mcp.example.test",
+        headersFromEnv: { authorization: name },
+      },
+      false,
+      AbortSignal.timeout(1000),
+    )
+    assert.ok(checks.some((check) => check.status === "ok" && check.message.includes("OS keychain")))
+    assert.ok(!JSON.stringify(checks).includes("from-keychain"))
     process.env[name] = "from-environment"
     assert.equal(env(name), "from-environment")
   } finally {
