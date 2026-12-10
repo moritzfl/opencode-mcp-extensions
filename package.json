@@ -1,6 +1,6 @@
 {
   "name": "opencode-mcp-extensions",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "packageManager": "bun@1.4.5",
   "description": "Six configurable MCP extensions for OpenCode 2.x",
   "type": "module",
