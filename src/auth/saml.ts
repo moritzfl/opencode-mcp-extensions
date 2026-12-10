@@ -4,9 +4,8 @@ import { createServer } from "node:http"
 import { SAML, ValidateInResponseTo, type Profile } from "@node-saml/node-saml"
 import type { FetchLike } from "@modelcontextprotocol/client"
 import { endpoint, env, type Enterprise, type Login } from "../shared/config.ts"
-import { type LoginOptions, openBrowser, TOKEN_REQUEST_TIMEOUT_MS, tokenCache } from "./sso.ts"
+import { bindLoopback, type LoginOptions, openBrowser, TOKEN_REQUEST_TIMEOUT_MS, tokenCache } from "./sso.ts"
 
-const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"])
 const TOKEN_EXCHANGE = "urn:ietf:params:oauth:grant-type:token-exchange"
 const SAML2 = "urn:ietf:params:oauth:token-type:saml2"
 const REFRESH = "urn:ietf:params:oauth:token-type:refresh_token"
@@ -98,13 +97,6 @@ export async function exchangeRefreshForJag(
   return value.access_token
 }
 
-function acsUrl(login: Login) {
-  const url = login.acsUrl ? endpoint(login.acsUrl) : new URL("http://127.0.0.1:0/saml/acs")
-  if (url.protocol !== "http:" || !LOOPBACK.has(url.hostname))
-    throw new Error("The SAML ACS URL must use HTTP on a loopback address.")
-  return url
-}
-
 function validateRecipient(profile: Profile, callbackUrl: URL, clockSkewMs: number) {
   const verified = profile.getAssertion?.() as
     | {
@@ -151,18 +143,7 @@ async function acsServer(
     fail = reject
   })
   const server = createServer()
-  server.listen(
-    Number(configured.port || 80),
-    configured.hostname === "localhost" ? "127.0.0.1" : configured.hostname.replace(/^\[|\]$/g, ""),
-  )
-  await new Promise<void>((resolve, reject) => {
-    server.once("listening", resolve)
-    server.once("error", reject)
-  })
-  const address = server.address()
-  if (!address || typeof address === "string") throw new Error("Could not start the SAML ACS server.")
-  const url = new URL(configured)
-  url.port = String(address.port)
+  const url = await bindLoopback(server, configured)
   let saml: SAML
   try {
     saml = makeSaml(url)
@@ -238,7 +219,7 @@ export async function samlLogin(config: Enterprise, options: LoginOptions = {}):
     : login.decryptionKeyFile
       ? await readFile(login.decryptionKeyFile, "utf8")
       : undefined
-  const configured = acsUrl(login)
+  const configured = login.acsUrl ? endpoint(login.acsUrl) : new URL("http://127.0.0.1:0/saml/acs")
   const state = randomBytes(32).toString("base64url")
   const clockSkewMs = login.acceptedClockSkewMs ?? 5000
   const callback = await acsServer(

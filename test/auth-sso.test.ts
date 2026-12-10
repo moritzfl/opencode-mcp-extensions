@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { randomBytes } from "node:crypto"
+import { createHash, randomBytes } from "node:crypto"
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -10,7 +10,7 @@ import { probeAuth } from "../src/auth/diagnostic.ts"
 import type { KeyStore } from "../src/auth/keychain.ts"
 import { cachedIdentity, forgetIdentity, interactiveIdentity, tokenCache } from "../src/auth/sso.ts"
 import { auth, strict, type Enterprise } from "../src/shared/config.ts"
-import { body, context, discovery, distFile, http, json, mcp, prefix, stdio } from "./helpers.ts"
+import { body, context, discovery, distFile, http, json, mcp, stdio } from "./helpers.ts"
 
 function jwt(claims: Record<string, unknown>) {
   const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url")
@@ -469,6 +469,7 @@ test("interactive OIDC device flow polls the token endpoint", async (t) => {
   let idp = ""
   let polls = 0
   let opened = ""
+  let challenge: string | null = null
   const server = await http(t, async (req, res) => {
     if (req.method === "GET" && req.url === "/.well-known/openid-configuration")
       return json(res, {
@@ -487,6 +488,9 @@ test("interactive OIDC device flow polls the token endpoint", async (t) => {
       const form = new URLSearchParams(await body(req))
       assert.equal(form.get("client_id"), "sso-client")
       assert.equal(form.get("scope"), "openid offline_access")
+      assert.equal(form.get("code_challenge_method"), "S256")
+      challenge = form.get("code_challenge")
+      assert.ok(challenge)
       return json(res, {
         device_code: "device-code",
         user_code: "ABCD-EFGH",
@@ -501,6 +505,7 @@ test("interactive OIDC device flow polls the token endpoint", async (t) => {
       assert.equal(form.get("grant_type"), "urn:ietf:params:oauth:grant-type:device_code")
       assert.equal(form.get("device_code"), "device-code")
       assert.equal(form.get("client_id"), "sso-client")
+      assert.equal(createHash("sha256").update(form.get("code_verifier")!).digest("base64url"), challenge)
       polls += 1
       if (polls === 1) return json(res, { error: "authorization_pending" }, 400)
       return json(res, {
@@ -631,7 +636,7 @@ test("auth proxy uses a cached interactive SSO identity", async (t) => {
       return json(res, {}, 401, {
         "www-authenticate": `Bearer resource_metadata="${resource}/.well-known/oauth-protected-resource"`,
       })
-    return mcp(req, res, (method, params) => {
+    return mcp(req, res, (method) => {
       if (method === "server/discover") return discovery({ [authExtensions["enterprise-auth"]]: {} })
       if (method === "tools/list") return { tools: [{ name: "hello", inputSchema: { type: "object" } }] }
       if (method === "tools/call") return { content: [{ type: "text", text: "hello" }] }

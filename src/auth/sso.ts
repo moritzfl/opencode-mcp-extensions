@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process"
 import { createHash, randomBytes } from "node:crypto"
+import { once } from "node:events"
 import { access, mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
-import { createServer } from "node:http"
+import { createServer, type Server } from "node:http"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
@@ -100,10 +101,23 @@ function allowedFetch(issuedBy: URL, tokenEndpoint: URL, signal?: AbortSignal): 
   }
 }
 
+export async function bindLoopback(server: Server, configured: URL) {
+  if (configured.protocol !== "http:" || !LOOPBACK_HOSTS.has(configured.hostname) || configured.search)
+    throw new Error("The sign-in callback must use an HTTP loopback address without a query.")
+  const { hostname, port } = configured
+  const host = hostname === "localhost" ? "127.0.0.1" : hostname === "[::1]" ? "::1" : hostname
+  const listening = once(server, "listening")
+  server.listen(Number(port || 80), host)
+  await listening
+  const address = server.address()
+  if (!address || typeof address === "string") throw new Error("Could not start the sign-in callback server.")
+  const url = new URL(configured)
+  url.port = String(address.port)
+  return url
+}
+
 async function callbackServer(requested: URL | undefined, state: string, timeoutMs: number): Promise<Callback> {
   const configured = requested ?? new URL("http://127.0.0.1:0/callback")
-  if (configured.protocol !== "http:" || !LOOPBACK_HOSTS.has(configured.hostname))
-    throw new Error("The sign-in redirect must use an HTTP loopback address.")
 
   let settle: ((value: { code: string; iss?: string }) => void) | undefined
   let fail: ((error: Error) => void) | undefined
@@ -144,18 +158,7 @@ async function callbackServer(requested: URL | undefined, state: string, timeout
     settle?.({ code, ...(iss ? { iss } : {}) })
   })
 
-  server.listen(
-    Number(configured.port || 80),
-    configured.hostname === "localhost" ? "127.0.0.1" : configured.hostname.replace(/^\[|\]$/g, ""),
-  )
-  await new Promise<void>((resolve, reject) => {
-    server.once("listening", resolve)
-    server.once("error", reject)
-  })
-  const address = server.address()
-  if (!address || typeof address === "string") throw new Error("Could not start the sign-in callback server.")
-  const url = new URL(configured)
-  url.port = String(address.port)
+  const url = await bindLoopback(server, configured)
 
   const timer = setTimeout(() => fail?.(new Error("Timed out waiting for the identity provider sign-in.")), timeoutMs)
   timer.unref()
@@ -242,9 +245,9 @@ export async function cachedIdentity(config: Enterprise, options: LoginOptions =
   const clientId = config.idpClientId ?? cached?.client?.client_id
   const tokens = cached?.tokens
   const refreshable = Boolean(tokens?.refresh_token)
-  if (!tokens?.id_token || !clientId) return { state: refreshable ? "refreshable" : "missing", refreshable, storage }
+  if (config.idpLogin.mode === "saml" || !tokens?.id_token || !clientId)
+    return { state: refreshable ? "refreshable" : "missing", refreshable, storage }
   try {
-    if (config.idpLogin.mode === "saml") return { state: refreshable ? "refreshable" : "missing", refreshable, storage }
     const claims = decodeClaims(tokens.id_token)
     if (typeof claims.exp !== "number" || !sameIssuer(claims.iss, endpoint(config.idpLogin.issuer).href))
       return { state: "invalid", refreshable, storage }
@@ -412,10 +415,11 @@ export class TokenCache {
 
   async remove(options: LoginOptions) {
     const { file, encrypted } = this.paths(options)
-    const removed = (await exists(file)) || (await exists(encrypted))
+    const hadEncrypted = await exists(encrypted)
+    const removed = hadEncrypted || (await exists(file))
     await rm(file, { force: true })
     await rm(encrypted, { force: true })
-    if (this.mode(options) !== "file" || removed)
+    if (this.mode(options) !== "file" || hadEncrypted)
       await this.store(options)
         ?.remove()
         .catch(() => {})
