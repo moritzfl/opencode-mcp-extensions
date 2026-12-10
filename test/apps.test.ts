@@ -147,9 +147,13 @@ test("Apps: server metadata, HTML, private result, visibility and session-bound 
 
 test("Apps: legacy tools can declare a view without a server capability; modern negotiation still requires it", async (t) => {
   const uri = "ui://demo/chart"
+  const methods: string[] = []
   const url = await http(t, (req, res) =>
     mcp(req, res, (method, params) => {
-      if (method === "server/discover" && req.url === "/modern") return discovery({})
+      methods.push(method)
+      if (method === "server/discover" && req.url !== "/legacy") {
+        return discovery(req.url === "/modern" ? {} : { [prefix + "ui"]: {} })
+      }
       if (method === "initialize") {
         const { capabilities } = params as unknown as { capabilities: { extensions: Record<string, unknown> } }
         assert.deepEqual(capabilities.extensions[prefix + "ui"], { mimeTypes: ["text/html;profile=mcp-app"] })
@@ -160,10 +164,16 @@ test("Apps: legacy tools can declare a view without a server capability; modern 
         }
       }
       if (method === "tools/list")
+        if (!params?.cursor)
+          return { tools: [{ name: "plain", inputSchema: { type: "object" } }], nextCursor: "view-page" }
+      if (method === "tools/list")
         return {
           tools: [
-            { name: "chart", inputSchema: { type: "object" }, _meta: { ui: { resourceUri: uri } } },
-            { name: "plain", inputSchema: { type: "object" } },
+            {
+              name: "chart",
+              inputSchema: { type: "object" },
+              _meta: { ui: { resourceUri: uri, ...(req.url === "/hidden" ? { visibility: ["app"] } : {}) } },
+            },
           ],
         }
       if (method === "resources/read")
@@ -171,8 +181,29 @@ test("Apps: legacy tools can declare a view without a server capability; modern 
       if (method === "tools/call") return { content: [{ type: "text", text: "Chart ready" }] }
     }),
   )
-  const ctx = context({ apps: { servers: { legacy: { url: `${url}/legacy` }, modern: { url: `${url}/modern` } } } })
+  const ctx = context({
+    apps: {
+      servers: {
+        legacy: { url: `${url}/legacy` },
+        modern: { url: `${url}/modern` },
+        hidden: { url: `${url}/hidden` },
+      },
+    },
+  })
   t.after(await ctx.load())
+  const status = JSON.parse(await ctx.run("mcp_extensions_status", { probe: true }))
+  const capability = status.checks.filter(({ stage }: { stage: string }) => stage === "capability")
+  assert.deepEqual(
+    capability.map(({ server, status }: { server: string; status: string }) => [server, status]),
+    [
+      ["legacy", "ok"],
+      ["modern", "error"],
+      ["hidden", "warn"],
+    ],
+  )
+  assert.match(capability[0].message, /legacy protocol/)
+  assert.match(capability[1].message, /does not offer a supported revision/)
+  assert.ok(!methods.includes("tools/call"))
   assert.deepEqual(JSON.parse(await ctx.run("mcp_apps_list", { server: "legacy" })), [
     { name: "chart", inputSchema: { type: "object" } },
   ])

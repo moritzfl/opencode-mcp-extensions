@@ -1,11 +1,12 @@
 import { readFile } from "node:fs/promises"
-import { Client } from "@modelcontextprotocol/client"
+import { Client, type Tool } from "@modelcontextprotocol/client"
 import type { Check } from "../shared/diagnostics.ts"
 import { credential, type Remote, type Servers } from "../shared/config.ts"
 import { message } from "../shared/types.ts"
 import { version } from "../shared/version.ts"
 import { cachedIdentity, SsoSignInRequired } from "./sso.ts"
 import { authExtensions, httpTransport } from "./transport.ts"
+import { catalog, UnsupportedExtension, type upstreams } from "../shared/client.ts"
 
 function check(extension: string, server: string, stage: string, status: Check["status"], text: string): Check {
   return { extension, server, stage, status, message: text }
@@ -116,12 +117,12 @@ export async function probeAuth(
   const timeout = AbortSignal.any([signal, AbortSignal.timeout(10000)])
   try {
     await client.connect(httpTransport(definition, { server: ssoTarget, signal: timeout }), { signal: timeout })
-    const tools = client.getServerCapabilities()?.tools
-      ? await client.listTools(undefined, { signal: timeout })
-      : { tools: [] }
-    checks.push(check(extension, server, "mcp", "ok", `Connected; ${tools.tools.length} tools available.`))
+    const tools = client.getServerCapabilities()?.tools ? await catalog(client, timeout) : []
+    checks.push(check(extension, server, "mcp", "ok", `Connected; ${tools.length} tools available.`))
   } catch (error) {
-    checks.push(check(extension, server, "mcp", "error", message(error)))
+    checks.push(
+      check(extension, server, error instanceof SsoSignInRequired ? "identity" : "mcp", "error", message(error)),
+    )
   } finally {
     await client.close().catch(() => {})
   }
@@ -131,15 +132,51 @@ export async function probeAuth(
 export async function probeServers(
   extension: string,
   definitions: Servers,
+  pool: ReturnType<typeof upstreams>,
   live: boolean,
   signal: AbortSignal,
+  describe: (client: Client, tools: Tool[]) => { status: Check["status"]; message: string },
 ): Promise<Check[]> {
   return (
     await Promise.all(
       Object.entries(definitions).map(async ([name, definition]) => {
-        if ("url" in definition)
-          return probeAuth(extension, name, definition, live, signal, `${extension.slice(4)}/${name}`)
-        return [check(extension, name, "configuration", "ok", "Local command is configured.")]
+        const checks =
+          "url" in definition
+            ? await probeAuth(extension, name, definition, false, signal, pool.target(name))
+            : [check(extension, name, "configuration", "ok", "Local command is configured.")]
+        if (!("url" in definition))
+          for (const variable of new Set(definition.env)) {
+            const found = credential(variable)
+            checks.push(
+              check(
+                extension,
+                name,
+                "credential",
+                found ? "ok" : "error",
+                found ? `${variable} is set via ${found.source}.` : `Missing environment variable ${variable}.`,
+              ),
+            )
+          }
+        if (!live || checks.some(({ status }) => status === "error")) return checks
+        const timeout = AbortSignal.any([signal, AbortSignal.timeout(10000)])
+        try {
+          checks.push(
+            await pool.inspect(name, timeout, async (client) => {
+              const tools = client.getServerCapabilities()?.tools ? await catalog(client, timeout) : []
+              const result = describe(client, tools)
+              return check(extension, name, "capability", result.status, result.message)
+            }),
+          )
+        } catch (error) {
+          const stage =
+            error instanceof UnsupportedExtension
+              ? "capability"
+              : error instanceof SsoSignInRequired
+                ? "identity"
+                : "mcp"
+          checks.push(check(extension, name, stage, "error", message(error)))
+        }
+        return checks
       }),
     )
   ).flat()

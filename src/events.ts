@@ -9,6 +9,7 @@ import { Schema as S } from "effect"
 import { probeAuth } from "./auth/diagnostic.ts"
 import { registerSso } from "./auth/commands.ts"
 import { authExtensions, httpTransport } from "./auth/transport.ts"
+import { requireExtension } from "./shared/client.ts"
 import { serverName, strict } from "./shared/config.ts"
 import { registerProbe, type Check } from "./shared/diagnostics.ts"
 import { message, object } from "./shared/types.ts"
@@ -66,8 +67,7 @@ async function probeEvents(
       await client.connect(httpTransport(options.upstream, { server: `events/${name}`, signal: timeout }), {
         signal: timeout,
       })
-      if (client.getProtocolEra() !== "modern" || !client.getServerCapabilities()?.extensions?.[extension])
-        throw new Error("The upstream does not offer Events on MCP 2026-07-28.")
+      requireExtension(client, name, extension, { requireModern: true })
       const types = await listEventTypes(client, timeout)
       const modes = [...new Set(types.flatMap((event) => event.delivery))]
       checks.push({

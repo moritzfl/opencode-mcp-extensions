@@ -62,7 +62,10 @@ headers directly.
 
 `mcp_extensions_status` reports which extensions loaded, were disabled, or failed. It also checks configured credential
 sources and SSO cache state without returning secrets. Call it with `{"probe": true}` to test live MCP connections; the
-TUI and ACP fallback is `/mcp-status probe`. A failed extension no longer prevents the others from loading.
+TUI and ACP fallback is `/mcp-status probe`. Apps and Tasks probes connect with the same capabilities as normal use.
+They report unsupported protocol revisions, Apps without launchable views, and Tasks without model-visible tools. Live
+probes can start configured local MCP commands to negotiate and list tools; they do not call the tools or start
+interactive sign-in. A failed extension no longer prevents the others from loading.
 
 ### Server Cards
 

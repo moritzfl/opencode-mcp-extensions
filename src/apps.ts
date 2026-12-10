@@ -53,10 +53,6 @@ export default {
     )(ctx.options)
     const config = options.servers ?? {}
     const origins = options.allowedOrigins ?? []
-    registerProbe(ctx, {
-      extension: "mcp-apps",
-      run: ({ live, signal }) => probeServers("mcp-apps", config, live, signal),
-    })
     // Initialization-era Apps servers advertise their views in the tool catalog.
     // Require the extension declaration on modern connections.
     const pool = upstreams(
@@ -66,6 +62,16 @@ export default {
       { mimeTypes: [RESOURCE_MIME_TYPE] },
       { allowMissingLegacyDeclaration: true, serverPrefix: "apps/" },
     )
+    registerProbe(ctx, {
+      extension: "mcp-apps",
+      run: ({ live, signal }) =>
+        probeServers("mcp-apps", config, pool, live, signal, (client, tools) => {
+          const count = tools.filter((tool) => visibleTool(tool, "model") && getToolUiResourceUri(tool)).length
+          if (!count) return { status: "warn", message: "Connected, but no model-visible tools offer an MCP App view." }
+          const protocol = client.getProtocolEra() === "legacy" ? "legacy protocol" : "MCP 2026-07-28"
+          return { status: "ok", message: `MCP Apps available on ${protocol}: ${count} tool(s) with views.` }
+        }),
+    })
     const scope = fingerprint([ctx.location.directory, ctx.location.workspaceID])
     const legacy = `app:${scope}:`
     const viewKey = (handle: string) => `app-view:${scope}:${handle}`

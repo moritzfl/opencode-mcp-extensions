@@ -7,6 +7,62 @@ import { context, discovery, http, mcp, prefix, until } from "./helpers.ts"
 
 const labels = { yes: "Yes", no: "No" }
 
+test("live Tasks probe checks protocol support and tools, including local commands", async (t) => {
+  const available = { tools: [{ name: "report", inputSchema: { type: "object" } }] }
+  const modern = discovery({ [prefix + "tasks"]: {} })
+  const local = `
+    const input = require("node:readline").createInterface({ input: process.stdin });
+    for (const [method, result] of Object.entries(${JSON.stringify({ "server/discover": modern, "tools/list": available })})) {
+      input.on("line", (line) => {
+        const request = JSON.parse(line);
+        if (request.method === method) console.log(JSON.stringify({
+          jsonrpc: "2.0", id: request.id,
+          result: { resultType: "complete", ttlMs: 10000, cacheScope: "private", ...result },
+        }));
+      });
+    }
+  `
+  const remote = await http(t, (req, res) =>
+    mcp(req, res, (method) => {
+      if (method === "initialize" && req.url === "/legacy")
+        return {
+          protocolVersion: "2025-11-25",
+          capabilities: { tools: {}, extensions: { [prefix + "tasks"]: {} } },
+          serverInfo: { name: "fixture", version: "1" },
+        }
+      if (method === "server/discover" && req.url === "/missing") return discovery({})
+      if (method === "server/discover" && req.url === "/empty") return modern
+      if (method === "server/discover" && req.url === "/legacy") return
+      if (method === "tools/list" && req.url === "/empty") return { tools: [] }
+      throw new Error(`Unexpected request: ${method}`)
+    }),
+  )
+  const ctx = context({
+    tasks: {
+      servers: {
+        local: { command: [process.execPath, "-e", local] },
+        missing: { url: `${remote}/missing` },
+        legacy: { url: `${remote}/legacy` },
+        empty: { url: `${remote}/empty` },
+      },
+    },
+  })
+  t.after(await ctx.load())
+  const status = JSON.parse(await ctx.run("mcp_extensions_status", { probe: true }))
+  const capability = status.checks.filter(({ stage }: { stage: string }) => stage === "capability")
+  assert.deepEqual(
+    capability.map(({ server, status }: { server: string; status: string }) => [server, status]),
+    [
+      ["local", "ok"],
+      ["missing", "error"],
+      ["legacy", "error"],
+      ["empty", "warn"],
+    ],
+    JSON.stringify(status.checks),
+  )
+  assert.match(capability[2].message, /requires MCP 2026-07-28/)
+})
+
 test("durable task: detach, restore, human input, completion and session isolation", async (t) => {
   const methods: string[] = []
   let answered = false

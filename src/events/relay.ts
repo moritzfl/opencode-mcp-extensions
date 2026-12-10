@@ -26,7 +26,7 @@ const extension = "io.modelcontextprotocol/events"
 const config = S.decodeUnknownSync(relayConfig, strict)(JSON.parse(env("OPENCODE_MCP_EVENTS_CONFIG")))
 const info = { name: "opencode-mcp-events", version: packageVersion }
 const name = process.env.OPENCODE_MCP_EVENTS_SERVER ?? "remote"
-const pool = upstreams({ app: info }, { [name]: config.upstream }, extension, {})
+const pool = upstreams({ app: info }, { [name]: config.upstream }, extension, {}, { requireModern: true })
 const downstream = new StdioServerTransport()
 const running = new Map<number | string, AbortController>()
 const statusFile = process.env.OPENCODE_MCP_EVENTS_STATUS
@@ -72,7 +72,6 @@ const availableMode = (type: typeof eventType.Type) => {
 
 async function list(signal: AbortSignal) {
   const client = await pool.get(name)
-  if (client.getProtocolEra() !== "modern") throw new Error("Events requires MCP 2026-07-28.")
   return (await listEventTypes(client, signal)).filter((type) => {
     if (!availableMode(type)) return false
     try {

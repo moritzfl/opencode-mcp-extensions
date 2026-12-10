@@ -11,12 +11,33 @@ export function fingerprint(value: unknown) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex")
 }
 
+export class UnsupportedExtension extends Error {}
+
+export function requireExtension(
+  client: Client,
+  name: string,
+  extension: string,
+  options: { allowMissingLegacyDeclaration?: boolean; requireModern?: boolean } = {},
+) {
+  const legacy = client.getProtocolEra() !== "modern"
+  if (legacy && options.requireModern)
+    throw new UnsupportedExtension(`${name} requires MCP 2026-07-28 for ${extension}.`)
+  const declared = client.getServerCapabilities()?.extensions?.[extension]
+  if (declared ? declared.revision !== undefined : !(legacy && options.allowMissingLegacyDeclaration))
+    throw new UnsupportedExtension(`${name} does not offer a supported revision of ${extension}.`)
+}
+
 export function upstreams(
   ctx: { app: { name: string; version: string }; location?: { directory: string } },
   definitions: Servers,
   extension: string,
   settings: NonNullable<ClientCapabilities["extensions"]>[string],
-  options: { capabilities?: ClientCapabilities; allowMissingLegacyDeclaration?: boolean; serverPrefix?: string } = {},
+  options: {
+    capabilities?: ClientCapabilities
+    allowMissingLegacyDeclaration?: boolean
+    requireModern?: boolean
+    serverPrefix?: string
+  } = {},
 ) {
   const pending = new Map<string, Promise<Client>>()
   const clients = new Set<Client>()
@@ -35,9 +56,8 @@ export function upstreams(
     if (!Object.hasOwn(definitions, name)) throw new Error(`Unknown configured MCP server: ${name}`)
     return definitions[name]
   }
-  function get(name: string): Promise<Client> {
-    const existing = pending.get(name)
-    if (existing) return existing
+  const target = (name: string) => `${options.serverPrefix ?? ""}${name}`
+  function connect(name: string, signal: AbortSignal) {
     const entry = config(name)
     const client = new Client(info, {
       versionNegotiation: { mode: "auto" },
@@ -45,7 +65,7 @@ export function upstreams(
     })
     const transport =
       "url" in entry
-        ? httpTransport(entry, { server: `${options.serverPrefix ?? ""}${name}`, signal: lifetime.signal })
+        ? httpTransport(entry, { server: target(name), signal })
         : new StdioClientTransport({
             command: entry.command[0],
             args: entry.command.slice(1),
@@ -53,15 +73,18 @@ export function upstreams(
             env: Object.fromEntries((entry.env ?? []).map((name) => [name, env(name)])),
             stderr: "ignore",
           })
-    clients.add(client)
     const connection = (async () => {
-      await client.connect(transport, { signal: lifetime.signal, timeout: 15000 })
-      const declared = client.getServerCapabilities()?.extensions?.[extension]
-      const legacy = options.allowMissingLegacyDeclaration && client.getProtocolEra() === "legacy"
-      if (declared ? declared.revision !== undefined : !legacy)
-        throw new Error(`${name} does not offer a supported revision of ${extension}.`)
+      await client.connect(transport, { signal, timeout: 15000 })
+      requireExtension(client, name, extension, options)
       return client
     })()
+    return { client, connection }
+  }
+  function get(name: string): Promise<Client> {
+    const existing = pending.get(name)
+    if (existing) return existing
+    const { client, connection } = connect(name, lifetime.signal)
+    clients.add(client)
     function forget() {
       if (pending.get(name) === connection) pending.delete(name)
       clients.delete(client)
@@ -77,7 +100,16 @@ export function upstreams(
   return {
     get,
     config,
+    target,
     info,
+    async inspect<T>(name: string, signal: AbortSignal, inspect: (client: Client) => Promise<T>) {
+      const { client, connection } = connect(name, signal)
+      try {
+        return await inspect(await connection)
+      } finally {
+        await client.close().catch(() => {})
+      }
+    },
     capabilities: (name: string) => advertised(config(name)),
     signal: lifetime.signal,
     async close() {
@@ -100,7 +132,18 @@ export async function permit(ctx: Plugin.Context, call: PermissionCall, server: 
 }
 
 export async function catalog(client: Client, signal: AbortSignal) {
-  return (await client.listTools(undefined, { signal })).tools
+  const tools: Tool[] = []
+  const seen = new Set<string>()
+  let cursor: string | undefined
+  for (let page = 0; page < 100; page++) {
+    const result = await client.listTools(cursor ? { cursor } : undefined, { signal })
+    tools.push(...result.tools)
+    cursor = result.nextCursor
+    if (!cursor) return tools
+    if (seen.has(cursor)) throw new Error("The MCP tool catalog repeated a cursor.")
+    seen.add(cursor)
+  }
+  throw new Error("Oversized MCP tool catalog.")
 }
 
 export function visibleTool(tool: Tool, audience: "app" | "model") {

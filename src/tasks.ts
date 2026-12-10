@@ -69,17 +69,23 @@ export default {
   id: "mcp-tasks",
   async setup(ctx) {
     const config = S.decodeUnknownSync(S.Struct({ servers: S.optionalKey(servers) }), strict)(ctx.options).servers ?? {}
-    registerProbe(ctx, {
-      extension: "mcp-tasks",
-      run: ({ live, signal }) => probeServers("mcp-tasks", config, live, signal),
-    })
     const pool = upstreams(
       ctx,
       config,
       TASKS_EXTENSION_ID_V2,
       {},
-      { capabilities: { elicitation: { form: {}, url: {} } }, serverPrefix: "tasks/" },
+      { capabilities: { elicitation: { form: {}, url: {} } }, requireModern: true, serverPrefix: "tasks/" },
     )
+    registerProbe(ctx, {
+      extension: "mcp-tasks",
+      run: ({ live, signal }) =>
+        probeServers("mcp-tasks", config, pool, live, signal, (_client, tools) => {
+          const count = tools.filter((tool) => visibleTool(tool, "model")).length
+          if (!count)
+            return { status: "warn", message: "MCP Tasks negotiated, but no model-visible tools are available." }
+          return { status: "ok", message: `MCP Tasks negotiated on MCP 2026-07-28; ${count} model-visible tool(s).` }
+        }),
+    })
     const prefix = `tasks:${fingerprint([ctx.location.directory, ctx.location.workspaceID])}:`
     const running = new Map<string, { task: TaskWatch; done: Promise<void> }>()
     const channels = new WeakMap<Awaited<ReturnType<typeof pool.get>>, ReturnType<typeof taskWire>>()
@@ -143,7 +149,6 @@ export default {
     }
     async function wire(server: string) {
       const client = await pool.get(server)
-      if (client.getProtocolEra() !== "modern") throw new Error("MCP Tasks requires the 2026-07-28 protocol revision.")
       if (!channels.has(client)) channels.set(client, taskWire(client, pool.info, pool.capabilities(server)))
       return channels.get(client)!
     }
