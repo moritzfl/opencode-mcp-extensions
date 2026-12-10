@@ -6,6 +6,7 @@ import { test } from "node:test"
 import { inflateRawSync } from "node:zlib"
 import { Constants, IdentityProvider, ServiceProvider } from "samlify"
 import { exchangeRefreshForJag, exchangeSamlAssertion, samlJwtGrant, samlLogin } from "../src/auth/saml.ts"
+import { tokenCache } from "../src/auth/sso.ts"
 import type { Enterprise } from "../src/shared/config.ts"
 import { body, http, json } from "./helpers.ts"
 
@@ -94,15 +95,11 @@ test("SAML JAG grant reuses a cached refresh token", async (t) => {
   })
   process.env.SAML_CLIENT_SECRET = "idp-secret"
   t.after(() => delete process.env.SAML_CLIENT_SECRET)
-  await writeFile(
-    cacheFile,
-    JSON.stringify({
-      version: 1,
-      issuer: "https://idp.example.com",
-      clientId: "saml-client",
-      tokens: { access_token: "cached-refresh", token_type: "N_A", refresh_token: "cached-refresh" },
-    }),
-  )
+  const identity = config(`${endpoint}/token`)
+  const cached = {
+    tokens: { access_token: "cached-refresh", token_type: "N_A", refresh_token: "cached-refresh" },
+  }
+  await tokenCache(identity).write({ cacheFile }, cached.tokens)
   const value = await samlJwtGrant(
     config(`${endpoint}/token`),
     { cacheFile },

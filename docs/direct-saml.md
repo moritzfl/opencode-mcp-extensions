@@ -14,6 +14,9 @@ SAML login is implemented as an opt-in enterprise IdP mode. It does not go throu
 The two token exchanges are required by the enterprise-managed authorization profile. The assertion is short-lived; the
 refresh token is the durable session handle.
 
+Run `/mcp-sso-login <server>` for the browser step. Automatic connections only use the cached SAML refresh token; if it
+is missing or no longer accepted by the token endpoint, run the command again.
+
 ## Configuration
 
 ```jsonc

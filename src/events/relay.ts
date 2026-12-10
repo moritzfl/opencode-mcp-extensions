@@ -25,7 +25,8 @@ const version = "2026-07-28"
 const extension = "io.modelcontextprotocol/events"
 const config = S.decodeUnknownSync(relayConfig, strict)(JSON.parse(env("OPENCODE_MCP_EVENTS_CONFIG")))
 const info = { name: "opencode-mcp-events", version: packageVersion }
-const pool = upstreams({ app: info }, { remote: config.upstream }, extension, {})
+const name = process.env.OPENCODE_MCP_EVENTS_SERVER ?? "remote"
+const pool = upstreams({ app: info }, { [name]: config.upstream }, extension, {})
 const downstream = new StdioServerTransport()
 const running = new Map<number | string, AbortController>()
 const statusFile = process.env.OPENCODE_MCP_EVENTS_STATUS
@@ -70,7 +71,7 @@ const availableMode = (type: typeof eventType.Type) => {
 }
 
 async function list(signal: AbortSignal) {
-  const client = await pool.get("remote")
+  const client = await pool.get(name)
   if (client.getProtocolEra() !== "modern") throw new Error("Events requires MCP 2026-07-28.")
   return (await listEventTypes(client, signal)).filter((type) => {
     if (!availableMode(type)) return false
@@ -123,7 +124,7 @@ async function follow(id: string | number, params: typeof subscribeParams.Type, 
       void updateStatus({ lastEventAt: new Date().toISOString(), lastEventName: event.name })
     },
   }
-  const client = await pool.get("remote")
+  const client = await pool.get(name)
   const request: EventRequest = (method, fields, schema, signal) =>
     client.request({ method, params: { name: type.name, arguments: args, ...fields } }, schema, { signal, headers })
   const heartbeat = setInterval(() => {

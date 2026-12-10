@@ -4,7 +4,7 @@ import type { Check } from "../shared/diagnostics.ts"
 import { credential, type Remote, type Servers } from "../shared/config.ts"
 import { message } from "../shared/types.ts"
 import { version } from "../shared/version.ts"
-import { cachedIdentity } from "./sso.ts"
+import { cachedIdentity, SsoSignInRequired } from "./sso.ts"
 import { authExtensions, httpTransport } from "./transport.ts"
 
 function check(extension: string, server: string, stage: string, status: Check["status"], text: string): Check {
@@ -17,6 +17,7 @@ export async function probeAuth(
   definition: Remote,
   live: boolean,
   signal: AbortSignal,
+  ssoTarget = server,
 ): Promise<Check[]> {
   const checks: Check[] = []
   let ready = true
@@ -82,7 +83,7 @@ export async function probeAuth(
           )
         else {
           ready = false
-          checks.push(check(extension, server, "identity", "error", "SSO sign-in required."))
+          checks.push(check(extension, server, "identity", "error", new SsoSignInRequired(ssoTarget).message))
         }
         if (identity.storage === "file" && definition.auth.idpLogin?.cache !== "file" && identity.state !== "missing")
           checks.push(
@@ -114,7 +115,7 @@ export async function probeAuth(
   )
   const timeout = AbortSignal.any([signal, AbortSignal.timeout(10000)])
   try {
-    await client.connect(httpTransport(definition, { allowInteractive: false, signal: timeout }), { signal: timeout })
+    await client.connect(httpTransport(definition, { server: ssoTarget, signal: timeout }), { signal: timeout })
     const tools = client.getServerCapabilities()?.tools
       ? await client.listTools(undefined, { signal: timeout })
       : { tools: [] }
@@ -136,7 +137,8 @@ export async function probeServers(
   return (
     await Promise.all(
       Object.entries(definitions).map(async ([name, definition]) => {
-        if ("url" in definition) return probeAuth(extension, name, definition, live, signal)
+        if ("url" in definition)
+          return probeAuth(extension, name, definition, live, signal, `${extension.slice(4)}/${name}`)
         return [check(extension, name, "configuration", "ok", "Local command is configured.")]
       }),
     )

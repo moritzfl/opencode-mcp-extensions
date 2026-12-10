@@ -31,9 +31,8 @@ const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"])
 
 export type StoredTokens = OAuthTokens & { issuer?: string }
 type Cache = {
-  version: 1
-  issuer: string
-  clientId: string
+  version: 2
+  identity: string
   tokens?: StoredTokens
   client?: OAuthClientInformationMixed
 }
@@ -43,7 +42,7 @@ type OpenBrowser = (url: URL) => void | Promise<void>
 export interface LoginOptions {
   /** Test hook. The default opens the platform browser. */
   open?: OpenBrowser
-  /** Test hook. The default is a user cache file keyed by issuer and client. */
+  /** Test hook. The default is a user cache file scoped to the sign-in configuration. */
   cacheFile?: string
   /** Test hook. The default uses the OS keychain. */
   keyStore?: KeyStore
@@ -51,8 +50,15 @@ export interface LoginOptions {
   onSamlAuthorize?: (url: URL, acsUrl: URL) => void | Promise<void>
   timeoutMs?: number
   signal?: AbortSignal
-  /** Refuse to start a browser flow when no cached identity is available. */
+  /** Allow interaction only for explicit sign-in. */
   allowLogin?: boolean
+  server?: string
+}
+
+export class SsoSignInRequired extends Error {
+  constructor(server?: string) {
+    super(`SSO sign-in required. Run /mcp-sso-login${server ? ` ${server}` : ""}.`)
+  }
 }
 
 function scopes(login: Login) {
@@ -61,17 +67,13 @@ function scopes(login: Login) {
   return [...values].join(" ")
 }
 
-function cacheId(login: Login, clientId: string) {
-  return createHash("sha256").update(`${login.issuer}\0${clientId}`).digest("hex").slice(0, 32)
-}
-
-function cacheFile(login: Login, clientId: string) {
+function cacheFile(identity: string) {
   const directory =
     process.env.XDG_CACHE_HOME ??
     (process.platform === "win32"
       ? (process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"))
       : join(homedir(), ".cache"))
-  return join(directory, "opencode-mcp-extensions", `sso-${cacheId(login, clientId)}.json`)
+  return join(directory, "opencode-mcp-extensions", `sso-${identity}.json`)
 }
 
 export function openBrowser(url: URL) {
@@ -231,8 +233,27 @@ export type CachedIdentity = {
 }
 
 export function tokenCache(config: Enterprise) {
-  if (!config.idpLogin) throw new Error("Missing idpLogin configuration.")
-  return new TokenCache(config.idpLogin, config.idpClientId ?? "dynamic")
+  const login = config.idpLogin
+  if (!login) throw new Error("Missing idpLogin configuration.")
+  const identity = [
+    2,
+    endpoint(login.issuer).href,
+    endpoint(config.idpTokenEndpoint).href,
+    config.idpClientId ?? null,
+    login.mode ?? "browser",
+    login.scope?.trim() || null,
+    login.mode === "saml"
+      ? [
+          login.entryPoint,
+          login.idpEntityId ?? login.issuer,
+          login.spEntityId,
+          login.audience ?? login.spEntityId,
+          config.scope,
+        ]
+      : null,
+  ]
+  const key = createHash("sha256").update(JSON.stringify(identity)).digest("hex")
+  return new TokenCache(login, key)
 }
 
 export async function cachedIdentity(config: Enterprise, options: LoginOptions = {}): Promise<CachedIdentity> {
@@ -297,15 +318,15 @@ async function exists(file: string) {
 
 export class TokenCache {
   private readonly login: Login
-  private readonly clientId: string
+  private readonly identity: string
 
-  constructor(login: Login, clientId: string) {
+  constructor(login: Login, identity: string) {
     this.login = login
-    this.clientId = clientId
+    this.identity = identity
   }
 
   private paths(options: LoginOptions) {
-    const file = options.cacheFile ?? cacheFile(this.login, this.clientId)
+    const file = options.cacheFile ?? cacheFile(this.identity)
     return { file, encrypted: `${file}.enc`, lock: `${file}.lock` }
   }
 
@@ -315,15 +336,15 @@ export class TokenCache {
   }
 
   private store(options: LoginOptions) {
-    return options.keyStore ?? keychainStore(`sso-key:${cacheId(this.login, this.clientId)}`)
+    return options.keyStore ?? keychainStore(`sso-key:${this.identity}`)
   }
 
   private aad() {
-    return `opencode-mcp-extensions:sso:v1:${this.login.issuer}:${this.clientId}`
+    return `opencode-mcp-extensions:sso:v2:${this.identity}`
   }
 
   private validate(value: Cache | undefined) {
-    if (!value || value.version !== 1 || value.issuer !== this.login.issuer || value.clientId !== this.clientId) return
+    if (!value || value.version !== 2 || value.identity !== this.identity) return
     return value
   }
 
@@ -371,7 +392,7 @@ export class TokenCache {
   ): Promise<"keychain" | "file"> {
     const { file, encrypted } = this.paths(options)
     const value = JSON.stringify(
-      { version: 1, issuer: this.login.issuer, clientId: this.clientId, tokens, ...(client ? { client } : {}) },
+      { version: 2, identity: this.identity, tokens, ...(client ? { client } : {}) },
       null,
       2,
     )
@@ -664,6 +685,7 @@ export function interactiveIdentity(config: Enterprise, options: LoginOptions = 
     if (!config.idpClientId) client = cached?.client
     const current = client ? validToken(cached?.tokens, issuer.href, client.client_id) : undefined
     if (current && !(await cache.needsMigration(options))) return current
+    if (!current && !cached?.tokens?.refresh_token && !options.allowLogin) throw new SsoSignInRequired(options.server)
 
     return cache.exclusive(options, async () => {
       const latest = await cache.readAndMigrate(options)
@@ -671,8 +693,7 @@ export function interactiveIdentity(config: Enterprise, options: LoginOptions = 
       const valid = client ? validToken(latest?.tokens, issuer.href, client.client_id) : undefined
       if (valid) return valid
 
-      if (!latest?.tokens?.refresh_token && options.allowLogin === false)
-        throw new Error("SSO sign-in required. Run /mcp-sso-login first.")
+      if (!latest?.tokens?.refresh_token && !options.allowLogin) throw new SsoSignInRequired(options.server)
       const issuerMetadata = await discover()
       if (client && latest?.tokens?.refresh_token) {
         const idpClient = client
@@ -706,8 +727,7 @@ export function interactiveIdentity(config: Enterprise, options: LoginOptions = 
         }
       }
 
-      if (options.allowLogin === false)
-        throw new Error("SSO sign-in required. Run the sign-in flow before probing this server.")
+      if (!options.allowLogin) throw new SsoSignInRequired(options.server)
       const { tokens, nonce, client: registered } = await signIn(issuerMetadata)
       client = registered
       const token = idToken(tokens, issuer.href, registered.client_id, nonce)

@@ -4,7 +4,14 @@ import { createServer } from "node:http"
 import { SAML, ValidateInResponseTo, type Profile } from "@node-saml/node-saml"
 import type { FetchLike } from "@modelcontextprotocol/client"
 import { endpoint, env, type Enterprise, type Login } from "../shared/config.ts"
-import { bindLoopback, type LoginOptions, openBrowser, TOKEN_REQUEST_TIMEOUT_MS, tokenCache } from "./sso.ts"
+import {
+  bindLoopback,
+  type LoginOptions,
+  openBrowser,
+  SsoSignInRequired,
+  TOKEN_REQUEST_TIMEOUT_MS,
+  tokenCache,
+} from "./sso.ts"
 
 const TOKEN_EXCHANGE = "urn:ietf:params:oauth:grant-type:token-exchange"
 const SAML2 = "urn:ietf:params:oauth:token-type:saml2"
@@ -286,7 +293,7 @@ export async function samlJwtGrant(
   return cache.exclusive(options, async () => {
     let refreshToken = (await cache.readAndMigrate(options))?.tokens?.refresh_token
     if (!refreshToken) {
-      if (options.allowLogin === false) throw new Error("SAML sign-in required. Run /mcp-sso-login first.")
+      if (!options.allowLogin) throw new SsoSignInRequired(options.server)
       refreshToken = await signIn(config, options, cache)
     }
     try {
@@ -294,7 +301,7 @@ export async function samlJwtGrant(
     } catch (error) {
       if (!(error instanceof Error) || !("code" in error) || error.code !== "invalid_grant") throw error
       await cache.write(options, undefined)
-      if (options.allowLogin === false) throw new Error("SAML sign-in required. Run /mcp-sso-login first.")
+      if (!options.allowLogin) throw new SsoSignInRequired(options.server)
       refreshToken = await signIn(config, options, cache)
       return exchangeRefreshForJag(config, refreshToken, request, fetchFn)
     }

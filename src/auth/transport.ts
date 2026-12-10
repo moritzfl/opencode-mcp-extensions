@@ -32,10 +32,10 @@ function staticIdentity(config: Enterprise): Identity {
   return identity
 }
 
-type TransportOptions = { allowInteractive?: boolean; signal?: AbortSignal }
+type TransportOptions = { server?: string; signal?: AbortSignal }
 
 function provider(config: Auth, fetchFn: FetchLike, options: TransportOptions) {
-  const login = { allowLogin: options.allowInteractive !== false, signal: options.signal }
+  const login = { server: options.server, signal: options.signal }
   const common = { clientId: config.clientId, scope: config.scope, expectedIssuer: config.issuer }
   if (config.type === "enterprise-auth") {
     const saml = config.idpLogin?.mode === "saml"

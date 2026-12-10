@@ -206,9 +206,15 @@ exchanges that refresh token for the ID-JAG. `wantAssertionsSigned` defaults to 
 that cannot preserve the request ID. For encrypted assertions, set `decryptionKeyFile` or `decryptionKeyEnv` to the SP
 private key.
 
-Use `/mcp-sso-login [server]` to start the browser sign-in before opening a session, `/mcp-sso-logout [server]` to
-remove the cached identity, and `/mcp-status probe` to check the connection. The server name can be omitted when only
-one enterprise server is configured.
+Run `/mcp-sso-login [server]` in a session before using an interactive SSO server. Automatic connections and live probes
+reuse or silently refresh cached credentials; they do not open a browser. Use `/mcp-sso-logout [server]` to remove the
+cached identity, and `/mcp-status probe` to check the connection. If a native MCP connection is still offline after
+sign-in, reconnect it from `/mcps`. Omit the server name when there is only one interactive SSO target. Use
+`apps/<server>`, `tasks/<server>`, or `events/<server>` to qualify those targets, for example when names overlap.
+
+The cache is scoped to the IdP issuer, token endpoint, client ID, login flow, and sign-in scope. SAML also includes the
+IdP/SP settings. After upgrading from a build that keyed the cache only by issuer and client, sign in once again. Older
+entries are left untouched because the plugin cannot determine which endpoint and flow issued them.
 
 ### Tasks and Apps
 

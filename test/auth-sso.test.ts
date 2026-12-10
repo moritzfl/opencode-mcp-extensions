@@ -1,9 +1,11 @@
 import assert from "node:assert/strict"
 import { createHash, randomBytes } from "node:crypto"
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio"
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
+import { setTimeout as delay } from "node:timers/promises"
 import { Schema as S } from "effect"
 import { authExtensions } from "../src/auth/transport.ts"
 import { probeAuth } from "../src/auth/diagnostic.ts"
@@ -121,6 +123,7 @@ test("interactive OIDC login caches the ID token and refreshes it", async (t) =>
     },
   }
   const identity = interactiveIdentity(config, {
+    allowLogin: true,
     cacheFile,
     open: async (url) => {
       const response = await fetch(url)
@@ -138,6 +141,19 @@ test("interactive OIDC login caches the ID token and refreshes it", async (t) =>
   })
   assert.deepEqual(grants, ["authorization_code"])
   assert.equal((await cachedIdentity(config, { cacheFile })).state, "valid")
+  const neverOpen = async () => assert.fail("A silent connection opened the browser")
+  for (const other of [
+    { ...config, idpTokenEndpoint: `${idp}/other-token` },
+    { ...config, idpLogin: { ...config.idpLogin!, mode: "device" as const } },
+    { ...config, idpLogin: { ...config.idpLogin!, mode: "saml" as const } },
+  ]) {
+    assert.equal((await cachedIdentity(other, { cacheFile })).state, "missing")
+    await assert.rejects(
+      interactiveIdentity(other, { cacheFile, open: neverOpen, server: "company" })(),
+      /\/mcp-sso-login company/,
+    )
+    assert.equal((await cachedIdentity(config, { cacheFile })).state, "valid")
+  }
 
   const cached = JSON.parse(await readFile(cacheFile, "utf8")) as { tokens: { id_token: string } }
   assert.equal(cached.tokens.id_token, first)
@@ -156,6 +172,8 @@ test("interactive OIDC login caches the ID token and refreshes it", async (t) =>
   const refreshed = await identity()
   assert.notEqual(refreshed, first)
   assert.deepEqual(grants, ["authorization_code", "refresh_token"])
+  await writeFile(cacheFile, JSON.stringify({ ...cached, version: 1 }))
+  assert.equal((await cachedIdentity(config, { cacheFile })).state, "missing")
 })
 
 test("interactive OIDC dynamically registers a client when idpClientId is omitted", async (t) => {
@@ -232,6 +250,7 @@ test("interactive OIDC dynamically registers a client when idpClientId is omitte
     idpLogin: { issuer: idp, scope: "openid", cache: "file" },
   }
   const identity = interactiveIdentity(config, {
+    allowLogin: true,
     cacheFile,
     open: async (url) => {
       assert.equal((await fetch(url)).status, 200)
@@ -330,6 +349,7 @@ test("interactive OIDC cache is encrypted with a key store", async (t) => {
     idpLogin: { issuer: idp, scope: "openid", cache: "keychain" },
   }
   const identity = interactiveIdentity(config, {
+    allowLogin: true,
     cacheFile,
     keyStore,
     open: async (url) => {
@@ -381,22 +401,17 @@ test("plaintext SSO cache migrates to an encrypted cache", async (t) => {
     idpClientId: "sso-client",
     idpLogin: { issuer: idp, cache: "keychain" },
   }
-  await writeFile(
-    cacheFile,
-    JSON.stringify({
-      version: 1,
-      issuer: idp,
-      clientId: "sso-client",
-      tokens: {
-        access_token: "[REDACTED:env-secret:3dfe5370e427]",
-        token_type: "Bearer",
-        id_token: jwt({
-          iss: idp,
-          aud: "sso-client",
-          exp: Math.floor(Date.now() / 1000) + 3600,
-        }),
-      },
-    }),
+  await tokenCache(config).write(
+    { cacheFile },
+    {
+      access_token: "[REDACTED:env-secret:3dfe5370e427]",
+      token_type: "Bearer",
+      id_token: jwt({
+        iss: idp,
+        aud: "sso-client",
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      }),
+    },
   )
   const identities = await Promise.all(Array.from({ length: 5 }, () => cachedIdentity(config, { cacheFile, keyStore })))
   for (const identity of identities) {
@@ -532,6 +547,7 @@ test("interactive OIDC device flow polls the token endpoint", async (t) => {
     idpLogin: { issuer: idp, scope: "openid offline_access", mode: "device" },
   }
   const identity = interactiveIdentity(config, {
+    allowLogin: true,
     cacheFile: join(cacheDirectory, "identity.json"),
     timeoutMs: 5000,
     open: async (url) => {
@@ -665,7 +681,29 @@ test("auth proxy uses a cached interactive SSO identity", async (t) => {
     idpSecretEnv: "TEST_SSO_CLIENT_SECRET",
     idpLogin: { issuer: idp, scope: "openid offline_access", cache: "file" },
   }
+  const unavailable = new StdioClientTransport({
+    command: process.execPath,
+    args: [distFile("proxy.js")],
+    env: {
+      ...Object.fromEntries(
+        Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
+      ),
+      OPENCODE_MCP_AUTH_CONFIG: JSON.stringify({ url: `${resource}/mcp`, auth: config }),
+      OPENCODE_MCP_AUTH_SERVER: "company",
+    },
+    stderr: "pipe",
+  })
+  t.after(() => unavailable.close())
+  await unavailable.start()
+  const response = new Promise((resolve) => {
+    unavailable.onmessage = resolve
+  })
+  await unavailable.send({ jsonrpc: "2.0", id: 1, method: "server/discover" })
+  const reply = await Promise.race([response, delay(5000, undefined, { ref: false })])
+  assert.match(JSON.stringify(reply) ?? "", /SSO sign-in required.*\/mcp-sso-login company/)
+  await unavailable.close()
   const identity = interactiveIdentity(config, {
+    allowLogin: true,
     open: async (url) => {
       const response = await fetch(url)
       assert.equal(response.status, 200)
@@ -730,4 +768,33 @@ test("enterprise SSO logout reports an empty cache", async (t) => {
   t.after(await ctx.load())
   await ctx.command("mcp-sso-logout", "company")
   assert.match(ctx.messages.at(-1)?.text ?? "", /No cached SSO identity for company/)
+})
+
+test("SSO commands select interactive Apps, Tasks and Events by qualified name", async (t) => {
+  const remote = {
+    url: "https://tools.example.test/mcp",
+    auth: {
+      type: "enterprise-auth",
+      issuer: "https://auth.example.test",
+      clientId: "resource-client",
+      secretEnv: "RESOURCE_SECRET",
+      idpTokenEndpoint: "https://sso.example.test/token",
+      idpClientId: "scoped-commands",
+      idpLogin: { issuer: "https://sso.example.test", cache: "file" },
+    },
+  }
+  const ctx = context({
+    apps: { servers: { company: remote } },
+    tasks: { servers: { company: remote } },
+    events: { servers: { company: { upstream: remote } } },
+  })
+  t.after(await ctx.load())
+  await assert.rejects(
+    ctx.command("mcp-sso-logout", "company"),
+    /Choose one of: apps\/company, tasks\/company, events\/company/,
+  )
+  for (const name of ["apps/company", "tasks/company", "events/company"]) {
+    await ctx.command("mcp-sso-logout", name)
+    assert.ok(ctx.messages.at(-1)?.text.includes(name))
+  }
 })

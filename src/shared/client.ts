@@ -16,7 +16,7 @@ export function upstreams(
   definitions: Servers,
   extension: string,
   settings: NonNullable<ClientCapabilities["extensions"]>[string],
-  options: { capabilities?: ClientCapabilities; allowMissingLegacyDeclaration?: boolean } = {},
+  options: { capabilities?: ClientCapabilities; allowMissingLegacyDeclaration?: boolean; serverPrefix?: string } = {},
 ) {
   const pending = new Map<string, Promise<Client>>()
   const clients = new Set<Client>()
@@ -45,7 +45,7 @@ export function upstreams(
     })
     const transport =
       "url" in entry
-        ? httpTransport(entry)
+        ? httpTransport(entry, { server: `${options.serverPrefix ?? ""}${name}`, signal: lifetime.signal })
         : new StdioClientTransport({
             command: entry.command[0],
             args: entry.command.slice(1),

@@ -8,10 +8,11 @@ import { remote, strict, env } from "../shared/config.ts"
 import { object } from "../shared/types.ts"
 import { authExtensions, httpTransport } from "./transport.ts"
 import { argumentHeaders, headerValue } from "../shared/headers.ts"
+import { SsoSignInRequired } from "./sso.ts"
 
 const config = S.decodeUnknownSync(remote, strict)(JSON.parse(env("OPENCODE_MCP_AUTH_CONFIG")))
 if (!config.auth) throw new Error("Missing proxy authorization configuration.")
-const upstream = httpTransport(config)
+const upstream = httpTransport(config, { server: process.env.OPENCODE_MCP_AUTH_SERVER })
 const downstream = new StdioServerTransport()
 const extension = authExtensions[config.auth.type]
 const pending = new Map<string | number, { method: string; controller: AbortController }>()
@@ -55,14 +56,17 @@ downstream.onmessage = async (message) => {
       if (isEvent) headers["Mcp-Name"] = headerValue(params.name)
     }
     await upstream.send(message, { requestSignal: controller.signal, headers })
-  } catch {
+  } catch (error) {
     if (request && pending.delete(message.id)) {
       await downstream.send({
         jsonrpc: "2.0",
         id: message.id,
         error: {
           code: -32603,
-          message: "Upstream MCP request failed. Check endpoint, issuer and credential configuration.",
+          message:
+            error instanceof SsoSignInRequired
+              ? error.message
+              : "Upstream MCP request failed. Check endpoint, issuer and credential configuration.",
         },
       })
     }

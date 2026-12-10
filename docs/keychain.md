@@ -35,8 +35,10 @@ The cache therefore stores a **256-bit random cache key** in the OS keychain and
 existing user cache directory with AES-256-GCM. The keychain entry is a 43-character base64url value and fits every
 supported platform. The encrypted file is still subject to owner-only permissions.
 
-- AAD binds the ciphertext to `opencode-mcp-extensions:sso:v1:<issuer>:<clientId>`.
-- The plaintext legacy `sso-*.json` file is read once and migrated to `sso-*.json.enc`.
+- The cache file and keychain entry use the same hash of the IdP issuer, token endpoint, client, flow and scope. SAML
+  also binds the entry to the IdP/SP settings. AAD binds the ciphertext to that cache ID.
+- A plaintext `sso-*.json` file with the same current cache ID migrates to `sso-*.json.enc`. Older entries keyed only by
+  issuer and client are left untouched and require signing in again.
 - `idpLogin.cache: "auto"` uses the keychain when available and falls back to the legacy file. `"keychain"` requires it,
   and `"file"` keeps the legacy behavior.
 - Linux `auto` falls back to the file when Secret Service is unavailable. `keychain` returns a clear error instead of

@@ -7,6 +7,7 @@ import type { Plugin } from "@opencode/plugin"
 import { Client } from "@modelcontextprotocol/client"
 import { Schema as S } from "effect"
 import { probeAuth } from "./auth/diagnostic.ts"
+import { registerSso } from "./auth/commands.ts"
 import { authExtensions, httpTransport } from "./auth/transport.ts"
 import { serverName, strict } from "./shared/config.ts"
 import { registerProbe, type Check } from "./shared/diagnostics.ts"
@@ -49,7 +50,7 @@ async function probeEvents(
   live: boolean,
   signal: AbortSignal,
 ): Promise<Check[]> {
-  const checks = await probeAuth("mcp-events", name, options.upstream, false, signal)
+  const checks = await probeAuth("mcp-events", name, options.upstream, false, signal, `events/${name}`)
   if (!live) return checks
   if (!checks.some((check) => check.status === "error")) {
     const auth = options.upstream.auth
@@ -62,7 +63,7 @@ async function probeEvents(
     )
     const timeout = AbortSignal.any([signal, AbortSignal.timeout(10000)])
     try {
-      await client.connect(httpTransport(options.upstream, { allowInteractive: false, signal: timeout }), {
+      await client.connect(httpTransport(options.upstream, { server: `events/${name}`, signal: timeout }), {
         signal: timeout,
       })
       if (client.getProtocolEra() !== "modern" || !client.getServerCapabilities()?.extensions?.[extension])
@@ -168,9 +169,11 @@ export default {
           environment: {
             OPENCODE_MCP_EVENTS_CONFIG: JSON.stringify(options),
             OPENCODE_MCP_EVENTS_STATUS: relayStatusFile(ctx, name, options),
+            OPENCODE_MCP_EVENTS_SERVER: `events/${name}`,
           },
         })
       }
     })
+    for (const [name, options] of Object.entries(config)) registerSso(ctx, `events/${name}`, options.upstream)
   },
 } satisfies Plugin.Plugin

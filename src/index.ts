@@ -2,6 +2,7 @@ import type { Plugin } from "@opencode/plugin"
 import { fromJsonSchema } from "@modelcontextprotocol/client"
 import apps from "./apps.ts"
 import { authPlugin } from "./auth/plugin.ts"
+import { registerSsoCommands, ssoTargets } from "./auth/commands.ts"
 import events from "./events.ts"
 import serverCards from "./server-cards.ts"
 import tasks from "./tasks.ts"
@@ -33,6 +34,7 @@ export default {
     const disabled: string[] = []
     const failed: { extension: string; error: string }[] = []
     const probes = diagnostics(ctx)
+    const targets = ssoTargets(ctx)
     const stop = async () => {
       for (const result of await Promise.allSettled(cleanups.splice(0).map(async (cleanup) => cleanup()))) {
         if (result.status === "rejected") console.error("MCP extension cleanup failed:", result.reason)
@@ -57,6 +59,7 @@ export default {
         console.error(`MCP extension "${name}" failed to load: ${detail}`)
       }
     }
+    await registerSsoCommands(ctx, targets)
 
     async function snapshot(live: boolean, signal: AbortSignal) {
       const results = await Promise.all(

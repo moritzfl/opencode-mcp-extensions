@@ -4,6 +4,7 @@ import { getToolUiResourceUri, RESOURCE_MIME_TYPE } from "@modelcontextprotocol/
 import { Schema as S } from "effect"
 import type { Client, Tool } from "@modelcontextprotocol/client"
 import { probeServers } from "./auth/diagnostic.ts"
+import { registerSso } from "./auth/commands.ts"
 import { address, servers, strict } from "./shared/config.ts"
 import { registerProbe } from "./shared/diagnostics.ts"
 import { catalog, fingerprint, permit, upstreams, visibleResult, visibleTool } from "./shared/client.ts"
@@ -63,7 +64,7 @@ export default {
       config,
       extension,
       { mimeTypes: [RESOURCE_MIME_TYPE] },
-      { allowMissingLegacyDeclaration: true },
+      { allowMissingLegacyDeclaration: true, serverPrefix: "apps/" },
     )
     const scope = fingerprint([ctx.location.directory, ctx.location.workspaceID])
     const legacy = `app:${scope}:`
@@ -199,6 +200,8 @@ export default {
         },
       })
     })
+    for (const [name, definition] of Object.entries(config))
+      if ("url" in definition) registerSso(ctx, `apps/${name}`, definition)
     return () => pool.close()
   },
 } satisfies Plugin.Plugin

@@ -16,6 +16,7 @@ import {
 } from "@modelcontextprotocol/ext-tasks/core/v2"
 import { Schema as S } from "effect"
 import { probeServers } from "./auth/diagnostic.ts"
+import { registerSso } from "./auth/commands.ts"
 import { servers, strict } from "./shared/config.ts"
 import { registerProbe } from "./shared/diagnostics.ts"
 import { catalog, fingerprint, permit, upstreams, visibleResult, visibleTool } from "./shared/client.ts"
@@ -77,7 +78,7 @@ export default {
       config,
       TASKS_EXTENSION_ID_V2,
       {},
-      { capabilities: { elicitation: { form: {}, url: {} } } },
+      { capabilities: { elicitation: { form: {}, url: {} } }, serverPrefix: "tasks/" },
     )
     const prefix = `tasks:${fingerprint([ctx.location.directory, ctx.location.workspaceID])}:`
     const running = new Map<string, { task: TaskWatch; done: Promise<void> }>()
@@ -504,6 +505,8 @@ export default {
       after = page.next
     } while (after)
     for (const record of restored) watch(record)
+    for (const [name, definition] of Object.entries(config))
+      if ("url" in definition) registerSso(ctx, `tasks/${name}`, definition)
     return async () => {
       const settled = Promise.allSettled(
         [...running.values()].flatMap(({ task, done }) => [done, ...task.submitting.values()]),

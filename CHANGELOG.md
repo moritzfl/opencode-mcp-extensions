@@ -13,7 +13,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   cached with owner-only permissions and refreshed silently; `idTokenFile` and `idTokenEnv` still work.
 - Check extension load state, credential sources, SSO cache status and live MCP connections with `mcp_extensions_status`
   or `/mcp-status [probe]`.
-- Start an enterprise SSO sign-in with `/mcp-sso-login` and remove the cached identity with `/mcp-sso-logout`.
+- Start enterprise SSO explicitly with `/mcp-sso-login` and remove the cached identity with `/mcp-sso-logout`. Automatic
+  connections refresh silently; credentials are scoped to the IdP token endpoint, client and login flow.
 - Pass `acrValues`, `loginHint`, `prompt` and `maxAge` to the enterprise OIDC authorization request.
 - Support the OIDC device authorization flow with PKCE for headless and SSH hosts with `idpLogin.mode: "device"`.
 - Protect the enterprise SSO cache with a key in the OS keychain and AES-256-GCM encryption. `idpLogin.cache` can
