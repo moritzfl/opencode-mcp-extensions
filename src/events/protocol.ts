@@ -20,6 +20,7 @@ export const timestamp = text.check(
 export const occurrence = S.Struct({ eventId: text, name: text, timestamp, data: S.Json })
 export const eventType = S.Struct({
   name: text,
+  title: S.optionalKey(text),
   description: S.optionalKey(S.String),
   delivery: S.Array(S.String),
   inputSchema: S.JsonObject,

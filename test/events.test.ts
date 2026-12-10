@@ -99,7 +99,13 @@ test("poll relay advances the cursor only after the last event of a batch", asyn
       if (method === "events/list")
         return {
           events: [
-            { name: "build", delivery: ["poll"], inputSchema: { type: "object" }, payloadSchema: { type: "object" } },
+            {
+              name: "build",
+              title: "Build finished",
+              delivery: ["poll"],
+              inputSchema: { type: "object" },
+              payloadSchema: { type: "object" },
+            },
           ],
         }
       if (method === "events/poll") {
@@ -120,6 +126,7 @@ test("poll relay advances the cursor only after the last event of a batch", asyn
   const client = await stdio(t, distFile("relay.js"), "OPENCODE_MCP_EVENTS_CONFIG", { upstream: { url } }, capabilities)
   const list = await client.request({ method: "events/list", params: {} }, eventList)
   assert.deepEqual(list.events[0].delivery, ["push"])
+  assert.equal(list.events[0].title, "Build finished")
   const stream = subscribe(client, "build")
   await until(() => stream.events.length === 2)
   await stream.stop()

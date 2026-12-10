@@ -4,7 +4,7 @@
     "MCP": {
       "repo": "modelcontextprotocol/modelcontextprotocol",
       "ref": "main",
-      "commit": "a9a45238191648195b4ebff61afe88d9dfdc0a8b",
+      "commit": "f440e1ea5997b8d47a736435652f99ccb7b5eeed",
       "facts": {
         "extension: Enterprise-Managed Authorization": "Stable | modelcontextprotocol/ext-auth | /extensions/auth/enterprise-managed-authorization",
         "extension: Events": "Beta, destination not yet stated | modelcontextprotocol/ext-events | /extensions/events/overview",
@@ -52,7 +52,7 @@
     "ext-apps": {
       "repo": "modelcontextprotocol/ext-apps",
       "ref": "main",
-      "commit": "87bcdc8cb626d214917f7485595169d1540db61d",
+      "commit": "ceb8dba531b4b381f9167b850ee30c221c806e8f",
       "facts": {
         "method: initialize": "published",
         "method: tools/call": "published",
@@ -78,7 +78,7 @@
     "ext-auth": {
       "repo": "modelcontextprotocol/ext-auth",
       "ref": "main",
-      "commit": "2050149c748894fa3abf2131c9a937fcd387af96",
+      "commit": "7b5b697afaf985f029c25b70147c9689d75e0ab6",
       "facts": {},
       "files": {
         "specification/stable/enterprise-managed-authorization/2026-07-28/enterprise-managed-authorization.mdx": "5f5f4e5c25d0ff16d1df29dd58c867aa8fce512f",
@@ -88,7 +88,7 @@
     "ext-events": {
       "repo": "modelcontextprotocol/ext-events",
       "ref": "main",
-      "commit": "c77b84395eff0ae32f53b0516c2214fe276ed050",
+      "commit": "20c68d9b665e4c3325295246fcf5789002cd2352",
       "facts": {
         "method: events/list": "published",
         "method: events/poll": "published",
@@ -102,7 +102,7 @@
         "method: notifications/events/terminated": "published"
       },
       "files": {
-        "specification/beta/events/events.mdx": "276700c937537f57d16acb54dbd1c812770711f6"
+        "specification/beta/events/events.mdx": "a9550a57cbd0822d02b40749b912dfa8fa159350"
       }
     },
     "ext-server-card": {
@@ -138,7 +138,7 @@
     "ext-tasks": {
       "repo": "modelcontextprotocol/ext-tasks",
       "ref": "main",
-      "commit": "cc9aaac1047a9440b07486e38f37060bbebeef4c",
+      "commit": "09781e83a0ff0367b7df591ceb21ad9562d0e229",
       "facts": {
         "method: elicitation/create": "published",
         "method: notifications/subscriptions/acknowledged": "published",
@@ -154,7 +154,7 @@
         "schema/2026-07-28/schema.ts": "b6f6bffc1c19698d75a2ce3b69525ae0c3bfb8b8",
         "schema/2026-07-28/spec.schema.json": "1da79666df5b06de72c80065e27cafee09038ef7",
         "schema/2026-07-28/spec.types.ts": "2d6623aaeabf4f2825af0c5dea56b285c68491ba",
-        "specification/2026-07-28/tasks.md": "f312d47dda3cf5939307cf182d53c8670448f10a"
+        "specification/2026-07-28/tasks.md": "110ba4137f24e622c0978eccdcc23b877a8ed972"
       }
     }
   }
