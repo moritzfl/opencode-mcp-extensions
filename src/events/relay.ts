@@ -100,7 +100,7 @@ async function follow(id: string | number, params: typeof subscribeParams.Type, 
       method: `notifications/events/${method}`,
       params: { ...fields, _meta: { [SUBSCRIPTION_ID_META_KEY]: id } },
     })
-  let position = params.cursor ?? null
+  let position = params.cursor
   let active = false
   const stream: EventStream = {
     signal,
@@ -201,7 +201,7 @@ downstream.onmessage = async (frame) => {
     } finally {
       running.delete(id)
     }
-    await respond({})
+    await respond({ _meta: { [SUBSCRIPTION_ID_META_KEY]: id } })
   } catch (error) {
     const code = object(error) && typeof error.code === "number" && Number.isInteger(error.code) ? error.code : -32603
     void updateStatus({ error: message(error) })

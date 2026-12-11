@@ -1,4 +1,4 @@
-import { Schema as S } from "effect"
+import { Effect, Schema as S } from "effect"
 import type { Client, StandardSchemaV1 } from "@modelcontextprotocol/client"
 import { address, remote, text } from "../shared/config.ts"
 
@@ -13,7 +13,8 @@ export const relayConfig = S.Struct({
   webhook: S.optionalKey(webhook),
   prefer: S.optionalKey(S.Literals(["poll", "webhook"])),
 })
-export const cursor = S.NullOr(S.String)
+// The Events specification treats an absent replay cursor as an explicit null.
+export const cursor = S.NullOr(S.String).pipe(S.withDecodingDefault(Effect.succeed(null)))
 export const timestamp = text.check(
   S.makeFilter((s) => Number.isFinite(Date.parse(s)) && /(?:Z|[+-]\d{2}:\d{2})$/.test(s)),
 )
@@ -59,7 +60,7 @@ export const pollResult = S.toStandardSchemaV1(
 export const subscribeParams = S.Struct({
   name: text,
   arguments: S.optionalKey(S.JsonObject),
-  cursor: S.optionalKey(cursor),
+  cursor,
   maxAgeMs: S.optionalKey(S.Int),
   heartbeatMs: S.optionalKey(S.Int),
 })

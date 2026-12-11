@@ -12,6 +12,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Removed the MCP Apps tools, `mcp-app` renderer, and Apps panel. For native views, enable `experimental.mcp_apps` in
   OpenCode Desktop 2.5.0 or newer. Existing `options.apps` entries are ignored.
 
+### Fixed
+
+- Accept omitted replay cursors in poll and webhook delivery. The Events relay now includes the subscription ID in the
+  final `events/stream` response.
+
 ## [0.3.0] - 2026-12-10
 
 ### Added

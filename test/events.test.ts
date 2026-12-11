@@ -6,9 +6,9 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createServer, type AddressInfo } from "node:net"
 import { once } from "node:events"
-import { fromJsonSchema, type Client } from "@modelcontextprotocol/client"
+import { fromJsonSchema, SUBSCRIPTION_ID_META_KEY, type Client } from "@modelcontextprotocol/client"
 import { receiver } from "../src/events/webhook.ts"
-import { eventList } from "../src/events/protocol.ts"
+import { eventList, pollResult } from "../src/events/protocol.ts"
 import { discovery, distFile, http, mcp, prefix, stdio, until, context } from "./helpers.ts"
 
 const capabilities = { extensions: { [prefix + "events"]: {} } }
@@ -22,19 +22,16 @@ function subscribe(client: Client, name: string) {
   client.setNotificationHandler("notifications/events/event", { params: schema }, (d) => {
     events.push(d)
   })
-  const abort = new AbortController()
-  const stream = client.request({ method: "events/stream", params: { name, arguments: {}, cursor: null } }, schema, {
-    signal: abort.signal,
-  })
-  const stopped = stream.catch((error) => {
-    if (!abort.signal.aborted) throw error
-  })
+  const stream = client.request({ method: "events/stream", params: { name, arguments: {} } }, schema)
   return {
     active,
     events,
     stop: async () => {
-      abort.abort()
-      await stopped
+      // Cancel on the wire so the SDK still receives the relay's final response.
+      const requestId = (active[0]._meta as Record<string, unknown>)[SUBSCRIPTION_ID_META_KEY]
+      assert.ok(typeof requestId === "number" || typeof requestId === "string")
+      await client.notification({ method: "notifications/cancelled", params: { requestId } })
+      assert.deepEqual((await stream)._meta, { [SUBSCRIPTION_ID_META_KEY]: requestId })
     },
   }
 }
@@ -81,6 +78,15 @@ test("status probe lists upstream event types", async (t) => {
   const check = status.checks.find((item) => item.extension === "mcp-events" && item.stage === "events")
   assert.equal(check?.status, "ok")
   assert.match(check?.message ?? "", /2 event types \(poll, webhook\)/)
+})
+
+test("poll results treat an omitted replay cursor as null", async () => {
+  const batch = { events: [], truncated: false, hasMore: false, nextPollMs: 1000 }
+  const validate = pollResult["~standard"].validate
+  for (const result of [batch, { ...batch, cursor: null }]) {
+    assert.deepEqual(await validate(result), { value: { ...batch, cursor: null } })
+  }
+  assert.ok((await validate({ ...batch, cursor: 0 })).issues)
 })
 
 test("poll relay advances the cursor only after the last event of a batch", async (t) => {
@@ -221,7 +227,7 @@ test("webhook-only server: signed handshake, delivery, lease renewal and unsubsc
         renewals++
         return {
           id: "sub-1",
-          cursor: params.cursor,
+          ...(params.cursor === null ? {} : { cursor: params.cursor }),
           truncated: false,
           refreshBefore: new Date(Date.now() + 2000).toISOString(),
         }
@@ -237,20 +243,16 @@ test("webhook-only server: signed handshake, delivery, lease renewal and unsubsc
   )
   const stream = subscribe(client, "notice")
   await until(() => stream.active.length)
-  assert.equal(
-    (
-      await forward({
-        eventId: "e",
-        timestamp: new Date().toISOString(),
-        name: "notice",
-        data: { count: 1 },
-        cursor: "checkpoint",
-      })
-    ).status,
-    204,
-  )
+  assert.equal(stream.active[0].cursor, null)
+  const event = { eventId: "e", timestamp: new Date().toISOString(), name: "notice", data: { count: 1 } }
+  assert.equal((await forward({ ...event, cursor: "checkpoint" })).status, 204)
   await until(() => stream.events.length === 1 && renewals >= 2)
   assert.equal(stream.events[0].cursor, "checkpoint")
+  assert.equal((await forward({ type: "gap" })).status, 204)
+  await until(() => stream.active.some((update) => update.truncated === true && update.cursor === null))
+  assert.equal((await forward({ ...event, eventId: "e2" })).status, 204)
+  await until(() => stream.events.length === 2)
+  assert.equal(stream.events[1].cursor, null)
   await stream.stop()
   await until(() => unsubscribed)
 })
