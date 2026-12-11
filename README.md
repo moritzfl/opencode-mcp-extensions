@@ -7,6 +7,18 @@
 Five configurable MCP extensions for OpenCode 2.4.5 and newer, including **poll and webhook** delivery for OpenCode's
 native MCP Events support.
 
+## Native MCP extensions in OpenCode
+
+As soon as OpenCode ships a complete implementation of an
+[MCP extension](https://modelcontextprotocol.io/extensions/overview) out of the box, this plugin drops its own
+implementation. Where native support is partial, the plugin covers only the missing functionality.
+
+| Extension       | First OpenCode release                                                                                             | Native support in OpenCode 2.5.1                                                                                                                                                                                         |
+| --------------- | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| MCP Events      | [2.3.0](https://github.com/anomalyco/opencode/releases/tag/v2.3.0) (2026-11-13)                                    | **Push only.** Initially opt-in; enabled by default since [2.4.0](https://github.com/anomalyco/opencode/releases/tag/v2.4.0). Poll and webhook delivery require the [Events adapter](#events-poll-and-webhook-delivery). |
+| Skills over MCP | [2.4.2](https://github.com/anomalyco/opencode/blob/v2.4.2/packages/schema/src/config/flag.ts#L27-L28) (2026-11-26) | Set `experimental.mcp_skills` to `true` to load skills as `<server>:<skill>`.                                                                                                                                            |
+| MCP Apps        | [2.5.0](https://github.com/anomalyco/opencode/releases/tag/v2.5.0) (2026-12-09)                                    | Set `experimental.mcp_apps` to `true` for interactive tool views in Desktop.                                                                                                                                             |
+
 ## Install from npm
 
 Add the package to `opencode.jsonc`. Use the **global** config (`~/.config/opencode/opencode.jsonc`) for the Tasks UI in
@@ -53,10 +65,6 @@ disable that extension, including its Desktop UI when disabled in the global con
 }
 ```
 
-**Skills over MCP is native since [OpenCode 2.4.2](https://github.com/anomalyco/opencode/releases/tag/v2.4.2).** Set
-`"experimental": { "mcp_skills": true }`. OpenCode also supports push Events, interactive OAuth, and static bearer
-headers directly.
-
 ### Extension status
 
 `mcp_extensions_status` reports which extensions loaded, were disabled, or failed. It also checks configured credential
@@ -98,6 +106,8 @@ endpoint pin prevents a changed card from redirecting future connections or cred
 required header values. The plugin never installs local commands from a card.
 
 ### Machine and enterprise authorization
+
+OpenCode supports interactive OAuth and static bearer headers directly.
 
 The auth extensions register **ordinary OpenCode MCP servers**. Their stdio helper obtains the remote HTTP token and
 forwards MCP messages, so tools, prompts, resources and native permission checks keep working. Use a unique server name,
