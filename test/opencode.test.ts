@@ -91,7 +91,7 @@ const profiles = {
 }
 for (const [profile, settings] of Object.entries(profiles)) {
   test(
-    `unmodified OpenCode (${profile}): native extension negotiation and skill registry`,
+    `unmodified OpenCode (${profile}): native extension negotiation, Skills registry and App resources`,
     { skip: !cli },
     async (t) => {
       const advertised: Record<string, unknown>[] = [],
@@ -99,6 +99,7 @@ for (const [profile, settings] of Object.entries(profiles)) {
         methods: string[] = []
       const uri = "skill://fixture/probe/SKILL.md"
       const text = "---\nname: probe\ndescription: Test skill\n---\nHello\n"
+      const view = { uri: "ui://probe/chart", mimeType: "text/html;profile=mcp-app", text: "<p>Chart</p>" }
       const server = await http(t, (req, res) => {
         paths.push(req.url)
         return mcp(req, res, (method, params) => {
@@ -115,9 +116,7 @@ for (const [profile, settings] of Object.entries(profiles)) {
             )
           if (method === "tools/list")
             return {
-              tools: [
-                { name: "chart", inputSchema: { type: "object" }, _meta: { ui: { resourceUri: "ui://probe/chart" } } },
-              ],
+              tools: [{ name: "chart", inputSchema: { type: "object" }, _meta: { ui: { resourceUri: view.uri } } }],
             }
           if (method === "skills/list")
             return {
@@ -137,6 +136,7 @@ for (const [profile, settings] of Object.entries(profiles)) {
             }
           if (method === "resources/list") return { resources: [] }
           if (method === "resources/templates/list") return { resourceTemplates: [] }
+          if (method === "resources/read" && params.uri === view.uri) return { contents: [view] }
         })
       })
       const { api: get } = await service(t, {
@@ -152,12 +152,14 @@ for (const [profile, settings] of Object.entries(profiles)) {
       assert.ok(methods.includes("server/discover"))
       const experimental = profile === "experimental"
       const skills = !mcpFlags.includes("mcp_skills") || experimental
+      const { data: uiFlags } = await get<{ data: Record<string, boolean> }>("/api/experimental/flag")
+      const hasAppsFlag = Object.hasOwn(uiFlags, "mcp_apps")
+      if (process.env.TEST_MCP_FLAGS !== undefined) assert.equal(hasAppsFlag, mcpFlags.includes("mcp_apps"))
+      if (hasAppsFlag) assert.equal(uiFlags.mcp_apps, experimental)
       const expected = {
         [prefix + "events"]: {},
         ...(skills ? { [prefix + "skills"]: {} } : {}),
-        ...(experimental && mcpFlags.includes("mcp_apps")
-          ? { [prefix + "ui"]: { mimeTypes: ["text/html;profile=mcp-app"] } }
-          : {}),
+        ...(uiFlags.mcp_apps ? { [prefix + "ui"]: { mimeTypes: [view.mimeType] } } : {}),
       }
       assert.ok(advertised.length, "No client extension capabilities observed")
       t.diagnostic(
@@ -169,6 +171,15 @@ for (const [profile, settings] of Object.entries(profiles)) {
       if (skills) await until(registered)
       else assert.equal(await registered(), false, "MCP Skills now available with default flags")
       assert.equal(methods.includes("skills/list"), skills)
+      if (hasAppsFlag) {
+        const { data: session } = await get<{ data: { id: string } }>("/api/session", {})
+        const resource = get<{ data: { contents: unknown[] } }>("/api/experimental/mcp/probe/app/resource", {
+          sessionID: session.id,
+          uri: view.uri,
+        })
+        if (experimental) assert.deepEqual((await resource).data.contents, [{ type: "text", ...view }])
+        else await assert.rejects(resource, /HTTP 403/)
+      }
       assert.deepEqual([...new Set(paths)], ["/mcp"])
     },
   )

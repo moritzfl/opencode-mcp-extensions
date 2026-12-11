@@ -59,6 +59,7 @@ export async function body(req: IncomingMessage) {
 }
 interface FixtureParams {
   name: string
+  uri: string
   cursor: string | null
   arguments: Record<string, unknown>
   delivery: { mode: string; url: string; secret: string }
