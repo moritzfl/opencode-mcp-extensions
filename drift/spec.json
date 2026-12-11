@@ -88,7 +88,7 @@
     "ext-events": {
       "repo": "modelcontextprotocol/ext-events",
       "ref": "main",
-      "commit": "20c68d9b665e4c3325295246fcf5789002cd2352",
+      "commit": "537c03d0815f422ce2b347651185164d53abbd32",
       "facts": {
         "method: events/list": "published",
         "method: events/poll": "published",
@@ -99,9 +99,14 @@
         "method: notifications/events/error": "published",
         "method: notifications/events/event": "published",
         "method: notifications/events/heartbeat": "published",
+        "method: notifications/events/list_changed": "published",
         "method: notifications/events/terminated": "published"
       },
       "files": {
+        "schema/beta/schema.json": "a73145a59554a08a0348ac14b9b4ca31e445ae3a",
+        "schema/beta/schema.ts": "c7f02eb0a81e04b20eb461d90d6b437836396ff4",
+        "schema/beta/spec.LICENSE": "4a93985763241755401a10678395303de4e720ba",
+        "schema/beta/spec.types.ts": "85d7744a377790717398e0636dd1258aaccb67dc",
         "specification/beta/events/events.mdx": "a9550a57cbd0822d02b40749b912dfa8fa159350"
       }
     },
