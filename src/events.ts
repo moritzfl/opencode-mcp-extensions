@@ -67,7 +67,7 @@ async function probeEvents(
       await client.connect(httpTransport(options.upstream, { server: `events/${name}`, signal: timeout }), {
         signal: timeout,
       })
-      requireExtension(client, name, extension, { requireModern: true })
+      requireExtension(client, name, extension)
       const types = await listEventTypes(client, timeout)
       const modes = [...new Set(types.flatMap((event) => event.delivery))]
       checks.push({

@@ -174,6 +174,7 @@ export function context(options: unknown, store = new Map<string, Json>()) {
   } as unknown as Plugin.Context
   return {
     host,
+    tools,
     messages,
     permissions,
     async load() {

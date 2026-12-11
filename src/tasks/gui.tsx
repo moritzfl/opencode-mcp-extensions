@@ -132,6 +132,7 @@ export default Plugin.define({
     de: { "tasks.yes": "Ja", "tasks.no": "Nein" },
   },
   setup(ctx) {
+    if (ctx.options.tasks === false) return
     const openPanel = () => {
       const session = ctx.sessions.current()
       if (session) ctx.layout.open(`${ctx.id}:tasks`, session)

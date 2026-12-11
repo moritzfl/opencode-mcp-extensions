@@ -19,7 +19,7 @@ import { probeServers } from "./auth/diagnostic.ts"
 import { registerSso } from "./auth/commands.ts"
 import { servers, strict } from "./shared/config.ts"
 import { registerProbe } from "./shared/diagnostics.ts"
-import { catalog, fingerprint, permit, upstreams, visibleResult, visibleTool } from "./shared/client.ts"
+import { catalog, fingerprint, permit, upstreams, visibleResult, visibleToModel } from "./shared/client.ts"
 import { object, asJson, message, type Args, type PermissionCall, type ToolCall } from "./shared/types.ts"
 import { input } from "./shared/schema.ts"
 import { argumentHeaders } from "./shared/headers.ts"
@@ -69,18 +69,15 @@ export default {
   id: "mcp-tasks",
   async setup(ctx) {
     const config = S.decodeUnknownSync(S.Struct({ servers: S.optionalKey(servers) }), strict)(ctx.options).servers ?? {}
-    const pool = upstreams(
-      ctx,
-      config,
-      TASKS_EXTENSION_ID_V2,
-      {},
-      { capabilities: { elicitation: { form: {}, url: {} } }, requireModern: true, serverPrefix: "tasks/" },
-    )
+    const pool = upstreams(ctx, config, TASKS_EXTENSION_ID_V2, {
+      capabilities: { elicitation: { form: {}, url: {} } },
+      serverPrefix: "tasks/",
+    })
     registerProbe(ctx, {
       extension: "mcp-tasks",
       run: ({ live, signal }) =>
-        probeServers("mcp-tasks", config, pool, live, signal, (_client, tools) => {
-          const count = tools.filter((tool) => visibleTool(tool, "model")).length
+        probeServers("mcp-tasks", config, pool, live, signal, (tools) => {
+          const count = tools.filter(visibleToModel).length
           if (!count)
             return { status: "warn", message: "MCP Tasks negotiated, but no model-visible tools are available." }
           return { status: "ok", message: `MCP Tasks negotiated on MCP 2026-07-28; ${count} model-visible tool(s).` }
@@ -396,7 +393,7 @@ export default {
           return {
             content: JSON.stringify(
               tools
-                .filter((t) => visibleTool(t, "model"))
+                .filter(visibleToModel)
                 .map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
             ),
           }
@@ -414,7 +411,7 @@ export default {
           await permit(ctx, call, server, tool, input)
           const client = await pool.get(server)
           const offered = (await catalog(client, call.signal)).find((t) => t.name === tool)
-          if (!offered || !visibleTool(offered, "model")) throw new Error("Tool not available to the model.")
+          if (!offered || !visibleToModel(offered)) throw new Error("Tool not available to the model.")
           const dispatch = await wire(server)
           const result = await dispatch(
             "tools/call",

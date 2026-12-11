@@ -135,7 +135,7 @@ export async function probeServers(
   pool: ReturnType<typeof upstreams>,
   live: boolean,
   signal: AbortSignal,
-  describe: (client: Client, tools: Tool[]) => { status: Check["status"]; message: string },
+  describe: (tools: Tool[]) => { status: Check["status"]; message: string },
 ): Promise<Check[]> {
   return (
     await Promise.all(
@@ -163,7 +163,7 @@ export async function probeServers(
           checks.push(
             await pool.inspect(name, timeout, async (client) => {
               const tools = client.getServerCapabilities()?.tools ? await catalog(client, timeout) : []
-              const result = describe(client, tools)
+              const result = describe(tools)
               return check(extension, name, "capability", result.status, result.message)
             }),
           )

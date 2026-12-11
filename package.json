@@ -2,7 +2,7 @@
   "name": "opencode-mcp-extensions",
   "version": "0.3.0",
   "packageManager": "bun@1.4.5",
-  "description": "Six configurable MCP extensions for OpenCode 2.x",
+  "description": "MCP Server Cards, machine and enterprise auth, Tasks, and Events adapters for OpenCode 2.x",
   "type": "module",
   "exports": {
     ".": "./dist/server.js",
@@ -55,7 +55,6 @@
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "2.5.0",
-    "@modelcontextprotocol/ext-apps": "2.0.4",
     "@modelcontextprotocol/ext-tasks": "0.2.3",
     "@modelcontextprotocol/server": "2.5.0",
     "@node-saml/node-saml": "5.2.0",

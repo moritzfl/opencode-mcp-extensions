@@ -7,9 +7,7 @@ import type { TaskForm } from "../../src/tasks/rpc.ts"
 // that built artifact, not a second copy of the renderer compiled for this test.
 export async function mount() {
   const code = await (await fetch("/plugin.cjs")).text()
-  const view = await (await fetch("/view.html")).text()
   const exports: { default?: { setup(ctx: unknown): void; i18n?: { en: Record<string, string> } } } = {}
-  const CodeBlock = Symbol("code-block")
   const Style = Symbol("style")
   const Command = Symbol("command")
   const MenuItem = Symbol("menu-item")
@@ -17,7 +15,7 @@ export async function mount() {
   const modules: Record<string, unknown> = {
     "solid-js": solid,
     "solid-js/web": web,
-    "@opencode/plugin/gui": { CodeBlock, Style, Command, MenuItem, Panel, Plugin: { define: (v: unknown) => v } },
+    "@opencode/plugin/gui": { Style, Command, MenuItem, Panel, Plugin: { define: (v: unknown) => v } },
   }
   new Function("exports", "require", code)(exports, (name: string) => {
     if (!(name in modules)) throw new Error(name)
@@ -69,23 +67,6 @@ export async function mount() {
     },
     events: { on: () => () => {} },
   }
-  const appRpc = {
-    view: async () => ({
-      html: view,
-      title: "Fixture App",
-      args: { year: 2026 },
-      result: { content: [{ type: "text", text: "Chart ready" }] },
-    }),
-    call: async ({ name }: { name: string }) => ({ content: [{ type: "text", text: `${name} OK` }] }),
-    tools: async () => ({ tools: [] }),
-    views: async ({ sessionID }: { sessionID: string }) => ({
-      views:
-        sessionID === "ses_view"
-          ? [{ handle: "01234567-aaaa-4444-8888-000000000000", title: "Fixture App", createdAt: 1 }]
-          : [],
-    }),
-    events: { on: () => () => {} },
-  }
   const session = {
     id: "ses_view",
     key: "fixture\nses_view",
@@ -97,58 +78,40 @@ export async function mount() {
         session: { form: native },
         rpc: ({ id }: { id: string }) => {
           if (id === "mcp-tasks") return taskRpc
-          if (id === "mcp-apps") return appRpc
           throw new Error(`Unexpected RPC: ${id}`)
         },
       },
     },
   }
-  const props = { language: "mcp-app", code: "01234567-aaaa-4444-8888-000000000000", session }
   const otherSession = { ...session, id: "ses_empty", key: "fixture\nses_empty" }
   const [activeSession, setActiveSession] = solid.createSignal(session)
-  const timeline = document.createElement("section")
-  const placeholder = document.createComment("timeline")
-  document.body.append(timeline, placeholder)
   document.addEventListener("fixture-switch-session", () => {
-    if (activeSession() === session) {
-      timeline.remove()
-      setActiveSession(otherSession)
-    } else {
-      placeholder.before(timeline)
-      setActiveSession(session)
-    }
+    setActiveSession((current) => (current === session ? otherSession : session))
   })
-  const params = new URLSearchParams(location.search)
-  const disabled = params.get("disable")
-  let panel: ((p: unknown) => JSX.Element) | undefined
   const plugin = exports.default!
   solid.createRoot(() =>
     plugin.setup({
-      options: disabled ? { [disabled]: false } : {},
+      options: new URLSearchParams(location.search).get("disable") === "tasks" ? { tasks: false } : {},
       signal: new AbortController().signal,
       sessions: { current: activeSession },
       t: (key: string) => plugin.i18n?.en[key] ?? key,
-      add: (token: symbol, block: unknown) => {
-        const value = block as { id?: string; render: (p: never) => JSX.Element }
-        if (token === CodeBlock && !params.get("panel")) web.render(() => value.render(props as never), timeline)
+      add: (token: symbol, value: { render: (props: unknown) => JSX.Element }) => {
         if (token === Style) document.body.dataset.taskStyle = "true"
-        if (token === Panel && value.id === (params.get("panel") ?? "apps"))
-          panel = value.render as (p: unknown) => JSX.Element
+        if (token === Panel)
+          web.render(
+            () =>
+              value.render({
+                tab: { id: "tasks", title: "MCP Tasks" },
+                get session() {
+                  return activeSession()
+                },
+                screen: {},
+              }),
+            document.body,
+          )
       },
     }),
   )
-  const panelID = params.get("panel")
-  if (panelID && panel)
-    web.render(
-      () =>
-        panel!({
-          tab: { id: panelID, title: panelID === "apps" ? "MCP Apps" : "MCP Tasks" },
-          get session() {
-            return activeSession()
-          },
-          screen: {},
-        }),
-      document.body,
-    )
+  document.body.dataset.ready = "true"
 }
 void mount()

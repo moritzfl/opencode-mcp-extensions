@@ -276,12 +276,11 @@ test(
     assert.deepEqual((await idle.api<ServerList>("/api/mcp")).data, [])
     assert.deepEqual(requests, [])
     const pending = (api: Service["api"]) => api("/api/rpc/mcp-tasks/pending", { input: { sessionID: "ses_probe" } })
-    const view = (api: Service["api"]) => api("/api/rpc/mcp-apps/view", { input: {} })
     assert.deepEqual(await pending(idle.api), { output: { forms: [], checking: [] } })
-    await assert.rejects(view(idle.api), /rpc\.invalid_input/)
+    await assert.rejects(idle.api("/api/rpc/mcp-apps/view", { input: {} }), /rpc\.unavailable/)
     await idle.stop()
 
-    // Reuse the installed package and change only the config between host starts.
+    // Reuse the installed package with a config that still contains the legacy Apps opt-out.
     const configured = { ...options, apps: false }
     const enabled = await service(
       t,
@@ -293,7 +292,6 @@ test(
     const changed = await gui(get)
     assert.notEqual(changed.revision, initial.revision)
     assert.deepEqual(changed.options, configured)
-    await assert.rejects(view(get), /rpc\.unavailable/)
     assert.deepEqual(await pending(get), { output: { forms: [], checking: [] } })
     const connected = async () =>
       (await get<ServerList>("/api/mcp")).data.filter((s) => s.status.status === "connected").map((s) => s.name)
@@ -316,7 +314,7 @@ test(
     assert.ok(!(await connected()).includes("chosen"))
     await enabled.stop()
 
-    const onlyApps = {
+    const allDisabled = {
       "server-cards": false,
       "client-credentials": false,
       "enterprise-auth": false,
@@ -325,16 +323,15 @@ test(
     }
     const disabledHost = await service(
       t,
-      { plugins: [{ package: targetPackage, options: onlyApps }] },
+      { plugins: [{ package: targetPackage, options: allDisabled }] },
       { home: idle.home, registry: registry?.url },
     )
     const { api: getDisabled, stop } = disabledHost
     await loadSuite(disabledHost)
     const disabled = await gui(getDisabled)
     assert.notEqual(disabled.revision, changed.revision)
-    assert.deepEqual(disabled.options, onlyApps)
+    assert.deepEqual(disabled.options, allDisabled)
     await assert.rejects(pending(getDisabled), /rpc\.unavailable/)
-    await assert.rejects(view(getDisabled), /rpc\.invalid_input/)
     assert.deepEqual((await getDisabled<ServerList>("/api/mcp")).data, [])
     await assert.rejects(
       getDisabled(command, { name: "mcp-card-connect", text: "chosen test org.example/probe" }),

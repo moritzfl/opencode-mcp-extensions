@@ -65,6 +65,7 @@ test("live Tasks probe checks protocol support and tools, including local comman
 
 test("durable task: detach, restore, human input, completion and session isolation", async (t) => {
   const methods: string[] = []
+  const report = { name: "report", inputSchema: { type: "object" } }
   let answered = false
   const timestamp = new Date().toISOString()
   const base = { taskId: "remote-1", createdAt: timestamp, lastUpdatedAt: timestamp, ttlMs: 60000, pollIntervalMs: 500 }
@@ -72,7 +73,8 @@ test("durable task: detach, restore, human input, completion and session isolati
     mcp(req, res, (method, params) => {
       methods.push(method)
       if (method === "server/discover") return discovery({ [prefix + "tasks"]: {} })
-      if (method === "tools/list") return { tools: [{ name: "report", inputSchema: { type: "object" } }] }
+      if (method === "tools/list")
+        return { tools: [report, { ...report, name: "details", _meta: { ui: { visibility: ["app"] } } }] }
       if (method === "tools/call") return { ...base, resultType: "task", status: "working" }
       if (method === "tasks/get")
         return answered
@@ -99,6 +101,11 @@ test("durable task: detach, restore, human input, completion and session isolati
     options = { tasks: { servers: { review: { url } } } }
   const first = context(options, store),
     stop = await first.load()
+  assert.deepEqual(JSON.parse(await first.run("mcp_task_tools", { server: "review" })), [report])
+  await assert.rejects(
+    first.run("mcp_task_start", { server: "review", tool: "details", arguments: {} }),
+    /Tool not available to the model/,
+  )
   const { handle } = JSON.parse(await first.run("mcp_task_start", { server: "review", tool: "report", arguments: {} }))
   const listed = await first.rpc<{ tasks: { handle: string; status: string; server: string; tool: string }[] }>(
     "list",

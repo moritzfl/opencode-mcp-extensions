@@ -30,25 +30,10 @@ const server = await build({
 })
 collectPackages(Object.keys(server.metafile.inputs))
 
-const sandbox = await build({
-  entryPoints: ["src/apps/sandbox.ts"],
-  bundle: true,
-  format: "iife",
-  metafile: true,
-  platform: "browser",
-  write: false,
-  minify: true,
-})
-collectPackages(Object.keys(sandbox.metafile.inputs))
-const script = sandbox.outputFiles[0].text.replaceAll("</script", "<\\/script")
-// Keep the Desktop URL out of the child document's inherited base URL.
-const html = `<head><base href="about:blank"><style>html,body{margin:0;height:100%}</style></head><body><script>${script}</script></body>`
-
 await buildGui({
   configFile: false,
-  define: { __MCP_SANDBOX_HTML__: JSON.stringify(html) },
   plugins: [
-    gui({ entry: "src/gui.ts" }),
+    gui({ entry: "src/tasks/gui.tsx" }),
     {
       name: "collect-bundled-packages",
       generateBundle(_options, bundle) {

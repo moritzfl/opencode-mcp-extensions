@@ -770,7 +770,7 @@ test("enterprise SSO logout reports an empty cache", async (t) => {
   assert.match(ctx.messages.at(-1)?.text ?? "", /No cached SSO identity for company/)
 })
 
-test("SSO commands select interactive Apps, Tasks and Events by qualified name", async (t) => {
+test("SSO commands select interactive Tasks and Events by qualified name", async (t) => {
   const remote = {
     url: "https://tools.example.test/mcp",
     auth: {
@@ -784,16 +784,12 @@ test("SSO commands select interactive Apps, Tasks and Events by qualified name",
     },
   }
   const ctx = context({
-    apps: { servers: { company: remote } },
     tasks: { servers: { company: remote } },
     events: { servers: { company: { upstream: remote } } },
   })
   t.after(await ctx.load())
-  await assert.rejects(
-    ctx.command("mcp-sso-logout", "company"),
-    /Choose one of: apps\/company, tasks\/company, events\/company/,
-  )
-  for (const name of ["apps/company", "tasks/company", "events/company"]) {
+  await assert.rejects(ctx.command("mcp-sso-logout", "company"), /Choose one of: tasks\/company, events\/company/)
+  for (const name of ["tasks/company", "events/company"]) {
     await ctx.command("mcp-sso-logout", name)
     assert.ok(ctx.messages.at(-1)?.text.includes(name))
   }

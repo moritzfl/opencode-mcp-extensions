@@ -26,7 +26,7 @@ test("an absent environment secret falls back to the OS keychain", { skip: !proc
     await store.set("from-keychain")
     assert.equal(env(name), "from-keychain")
     const ctx = context({
-      apps: { servers: { fixture: { url: "https://mcp.example.test", headersFromEnv: { authorization: name } } } },
+      tasks: { servers: { fixture: { url: "https://mcp.example.test", headersFromEnv: { authorization: name } } } },
     })
     t.after(await ctx.load())
     const status = await ctx.run("mcp_extensions_status", {})

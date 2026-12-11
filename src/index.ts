@@ -1,6 +1,5 @@
 import type { Plugin } from "@opencode/plugin"
 import { fromJsonSchema } from "@modelcontextprotocol/client"
-import apps from "./apps.ts"
 import { authPlugin } from "./auth/plugin.ts"
 import { registerSsoCommands, ssoTargets } from "./auth/commands.ts"
 import events from "./events.ts"
@@ -14,7 +13,6 @@ const extensions = {
   "server-cards": serverCards,
   "client-credentials": authPlugin("client-credentials"),
   "enterprise-auth": authPlugin("enterprise-auth"),
-  apps,
   tasks,
   events,
 }
@@ -24,6 +22,11 @@ export default {
   id: "opencode-mcp-extensions",
   async setup(ctx) {
     for (const [name, options] of Object.entries(ctx.options)) {
+      if (name === "apps") {
+        if (options !== false)
+          console.warn("Ignoring options.apps. For native MCP Apps, use experimental.mcp_apps and mcp.servers.")
+        continue
+      }
       if (!Object.hasOwn(extensions, name)) throw new Error(`Unknown MCP extension "${name}".`)
       if (options !== false && !object(options))
         throw new Error(`MCP extension "${name}" options must be an object or false.`)

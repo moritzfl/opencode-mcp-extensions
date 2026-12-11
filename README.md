@@ -4,13 +4,13 @@
 [![npm downloads](https://img.shields.io/npm/dt/opencode-mcp-extensions?logo=npm&label=downloads)](https://www.npmjs.com/package/opencode-mcp-extensions)
 [![GitHub stars](https://img.shields.io/github/stars/moritzfl/opencode-mcp-extensions?style=flat&logo=github&label=stars)](https://github.com/moritzfl/opencode-mcp-extensions/stargazers)
 
-Six configurable MCP extensions in one plugin for OpenCode 2.4.5 and newer. Five add MCP extensions; the sixth adapts
-**poll and webhook** delivery to OpenCode's existing MCP Events push support.
+Five configurable MCP extensions for OpenCode 2.4.5 and newer, including **poll and webhook** delivery for OpenCode's
+native MCP Events support.
 
 ## Install from npm
 
-Add the package to `opencode.jsonc`. Use the **global** config (`~/.config/opencode/opencode.jsonc`) for the Apps and
-Tasks UI in OpenCode Desktop.
+Add the package to `opencode.jsonc`. Use the **global** config (`~/.config/opencode/opencode.jsonc`) for the Tasks UI in
+OpenCode Desktop.
 
 ```json
 {
@@ -30,7 +30,6 @@ Configured auth helpers and Events relays need Node.js 22.12 or newer on the Ope
 | `client-credentials` | Remote MCP servers authenticated with the OAuth machine grant, using a client secret or private-key JWT. |
 | `enterprise-auth`    | Use an existing enterprise OIDC or SAML sign-in: identity assertion → ID-JAG → MCP access token.         |
 | `tasks`              | Run remote `2026-07-28` MCP Tasks, answer in Desktop, and recover handles after a restart.               |
-| `apps`               | Run MCP App tools and render their views inline in Desktop replies.                                      |
 | `events`             | Let native OpenCode event automations consume poll-only and webhook-only event types.                    |
 
 Put each extension's settings under its key in `options`. Omitted extensions use empty settings. Set a key to `false` to
@@ -62,10 +61,10 @@ headers directly.
 
 `mcp_extensions_status` reports which extensions loaded, were disabled, or failed. It also checks configured credential
 sources and SSO cache state without returning secrets. Call it with `{"probe": true}` to test live MCP connections; the
-TUI and ACP fallback is `/mcp-status probe`. Apps and Tasks probes connect with the same capabilities as normal use.
-They report unsupported protocol revisions, Apps without launchable views, and Tasks without model-visible tools. Live
-probes can start configured local MCP commands to negotiate and list tools; they do not call the tools or start
-interactive sign-in. A failed extension no longer prevents the others from loading.
+TUI and ACP fallback is `/mcp-status probe`. The Tasks probe uses the same capabilities as normal use and reports
+unsupported protocol revisions or a lack of model-visible tools. Live probes can start configured local MCP commands to
+negotiate and list tools; they do not call the tools or start interactive sign-in. A failed extension does not prevent
+the others from loading.
 
 ### Server Cards
 
@@ -213,16 +212,16 @@ Run `/mcp-sso-login [server]` in a session before using an interactive SSO serve
 reuse or silently refresh cached credentials; they do not open a browser. Use `/mcp-sso-logout [server]` to remove the
 cached identity, and `/mcp-status probe` to check the connection. If a native MCP connection is still offline after
 sign-in, reconnect it from `/mcps`. Omit the server name when there is only one interactive SSO target. Use
-`apps/<server>`, `tasks/<server>`, or `events/<server>` to qualify those targets, for example when names overlap.
+`tasks/<server>` or `events/<server>` to qualify those targets when names overlap.
 
 The cache is scoped to the IdP issuer, token endpoint, client ID, login flow, and sign-in scope. SAML also includes the
 IdP/SP settings. After upgrading from a build that keyed the cache only by issuer and client, sign in once again. Older
 entries are left untouched because the plugin cannot determine which endpoint and flow issued them.
 
-### Tasks and Apps
+### Tasks
 
-These extensions own their upstream connections. Set `options.tasks.servers` or `options.apps.servers`. Supported
-entries:
+The Tasks extension owns its upstream connections. Configure remote endpoints or local commands under
+`options.tasks.servers`:
 
 ```jsonc
 {
@@ -235,13 +234,13 @@ For remote servers you can also use either `auth` object above. `headersFromEnv`
 connections do not reuse OpenCode's browser OAuth sessions. Listing a server separately in native `mcp.servers` opens a
 second connection.
 
-**Tasks:** `mcp_task_tools` lists available tools and argument schemas. `mcp_task_start` either returns the ordinary
-result or saves a task handle. The plugin polls at the server's suggested interval and sends completion or input
-requests to the originating OpenCode session. `mcp_task_status` and `mcp_task_cancel` take the handle. OpenCode must
-have the location loaded to poll; stored tasks resume when it loads again. Acknowledged answers stay answered even if
-the server briefly still reports the same question after a restart. An upstream TTL can expire during downtime. Use
-**Open MCP Tasks** in the command palette or the **+** panel menu to see running tasks. **Go to questions** focuses the
-question area; **Request cancellation** stays visible until the server reports a terminal state.
+`mcp_task_tools` lists available tools and argument schemas. `mcp_task_start` either returns the ordinary result or
+saves a task handle. The plugin polls at the server's suggested interval and sends completion or input requests to the
+originating OpenCode session. `mcp_task_status` and `mcp_task_cancel` take the handle. OpenCode must have the location
+loaded to poll; stored tasks resume when it loads again. Acknowledged answers stay answered even if the server briefly
+still reports the same question after a restart. An upstream TTL can expire during downtime. Use **Open MCP Tasks** in
+the command palette or the **+** panel menu to see running tasks. **Go to questions** focuses the question area;
+**Request cancellation** stays visible until the server reports a terminal state.
 
 Open the originating session in Desktop to answer. A single Yes/No field or a closed list of two to five options uses
 OpenCode's numbered Question panel. Select a row and click **Submit**. **No** answers the question; **Dismiss** cancels
@@ -277,28 +276,6 @@ creation is reported to the caller.
 ![Completed research task and its report in the originating conversation](docs/screenshots/05-task-completed.png)
 
 ![Yes/No Question panel showing No selected and a separate Dismiss action](docs/screenshots/08-task-yes-no.png)
-
-</details>
-
-**Apps:** `mcp_apps_list` shows model-visible App tools and `mcp_apps_open` calls one. To see the interactive view, have
-the assistant include the returned `mcp-app` fenced block verbatim in its reply. OpenCode Desktop renders that block in
-the conversation; the generic tool row does not display the interactive view. TUI and standalone web users can ask for
-the text summary. If the model omits the fence, use **Open MCP Apps** in the command palette or the **+** panel menu to
-reopen recent views from the session. When you return to a session tab, inline Apps reload with their original input and
-private result metadata. Unsaved changes inside the App may reset. Calls from the view are restricted to app-visible
-tools on the originating server and checked against the session's normal tool permissions. Views run in an opaque-origin
-iframe behind a separate sandbox proxy. Bundled scripts, styles and data assets work by default. For external assets or
-APIs, set `options.apps.allowedOrigins` to exact HTTPS origins, e.g. `["https://assets.example.com"]`; only origins also
-requested by the resource's CSP are granted. Device permissions and host navigation are disabled.
-
-![Inline Scenario Modeler in OpenCode Desktop showing 5% growth and $63.4K projected end MRR](docs/screenshots/01-scenario-modeler.png)
-
-<details>
-<summary>Interactive Scenario Modeler and System Monitor screenshots</summary>
-
-![Scenario Modeler after moving the growth slider to 20%, showing $329K projected end MRR](docs/screenshots/02-scenario-interaction.png)
-
-![Inline System Monitor showing live CPU and memory readings](docs/screenshots/03-system-monitor.png)
 
 </details>
 

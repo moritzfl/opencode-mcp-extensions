@@ -13,17 +13,11 @@ export function fingerprint(value: unknown) {
 
 export class UnsupportedExtension extends Error {}
 
-export function requireExtension(
-  client: Client,
-  name: string,
-  extension: string,
-  options: { allowMissingLegacyDeclaration?: boolean; requireModern?: boolean } = {},
-) {
-  const legacy = client.getProtocolEra() !== "modern"
-  if (legacy && options.requireModern)
+export function requireExtension(client: Client, name: string, extension: string) {
+  if (client.getProtocolEra() !== "modern")
     throw new UnsupportedExtension(`${name} requires MCP 2026-07-28 for ${extension}.`)
   const declared = client.getServerCapabilities()?.extensions?.[extension]
-  if (declared ? declared.revision !== undefined : !(legacy && options.allowMissingLegacyDeclaration))
+  if (!declared || declared.revision !== undefined)
     throw new UnsupportedExtension(`${name} does not offer a supported revision of ${extension}.`)
 }
 
@@ -31,13 +25,7 @@ export function upstreams(
   ctx: { app: { name: string; version: string }; location?: { directory: string } },
   definitions: Servers,
   extension: string,
-  settings: NonNullable<ClientCapabilities["extensions"]>[string],
-  options: {
-    capabilities?: ClientCapabilities
-    allowMissingLegacyDeclaration?: boolean
-    requireModern?: boolean
-    serverPrefix?: string
-  } = {},
+  options: { capabilities?: ClientCapabilities; serverPrefix?: string } = {},
 ) {
   const pending = new Map<string, Promise<Client>>()
   const clients = new Set<Client>()
@@ -47,7 +35,7 @@ export function upstreams(
     return {
       ...options.capabilities,
       extensions: {
-        [extension]: settings,
+        [extension]: {},
         ...("auth" in entry && entry.auth ? { [authExtensions[entry.auth.type]]: {} } : {}),
       },
     }
@@ -75,7 +63,7 @@ export function upstreams(
           })
     const connection = (async () => {
       await client.connect(transport, { signal, timeout: 15000 })
-      requireExtension(client, name, extension, options)
+      requireExtension(client, name, extension)
       return client
     })()
     return { client, connection }
@@ -146,14 +134,12 @@ export async function catalog(client: Client, signal: AbortSignal) {
   throw new Error("Oversized MCP tool catalog.")
 }
 
-export function visibleTool(tool: Tool, audience: "app" | "model") {
+export function visibleToModel(tool: Tool) {
   const ui = tool._meta?.ui
-  return (
-    !object(ui) || ui.visibility === undefined || (Array.isArray(ui.visibility) && ui.visibility.includes(audience))
-  )
+  return !object(ui) || ui.visibility === undefined || (Array.isArray(ui.visibility) && ui.visibility.includes("model"))
 }
 
-// Tool-result _meta is private to the MCP App. Don't put it in OpenCode history.
+// Keep private tool-result _meta out of OpenCode history.
 export function visibleResult(result: unknown) {
   if (!object(result) || !Array.isArray(result.content)) throw new Error("Invalid MCP tool result.")
   const content: string[] = []

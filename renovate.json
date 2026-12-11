@@ -39,7 +39,6 @@
       "matchPackageNames": [
         "@modelcontextprotocol/client",
         "@modelcontextprotocol/server",
-        "@modelcontextprotocol/ext-apps",
         "@modelcontextprotocol/ext-tasks"
       ],
       "groupName": "MCP SDK and extensions"
