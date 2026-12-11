@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-11
+
 ### Removed
 
 - Removed the MCP Apps tools, `mcp-app` renderer, and Apps panel. For native views, enable `experimental.mcp_apps` in
@@ -66,7 +68,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Render interactive MCP Apps inside Desktop conversations.
 - Use poll-only and webhook-only MCP Events in OpenCode's native event automations.
 
-[Unreleased]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.1.0...v0.2.0
