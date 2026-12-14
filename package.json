@@ -72,6 +72,6 @@
     "vite-plugin-solid": "^2.11.17"
   },
   "dependencies": {
-    "@napi-rs/keyring": "2.1.2"
+    "@napi-rs/keyring": "2.1.3"
   }
 }
