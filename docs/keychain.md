@@ -4,7 +4,7 @@ Reviewed 2026-12-06 for the enterprise SSO token cache.
 
 ## Chosen library
 
-[`@napi-rs/keyring`](https://github.com/Brooooooklyn/keyring-node) 2.1.2, MIT, built on
+[`@napi-rs/keyring`](https://github.com/Brooooooklyn/keyring-node) is MIT-licensed and built on
 [`keyring-rs`](https://github.com/hwchen/keyring-rs) through N-API.
 
 Why it wins:
