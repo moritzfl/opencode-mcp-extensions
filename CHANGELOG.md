@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - Omit secret-marked Server Card input values from model-visible discovery output without changing connection setup.
+- Scope SSO cache identity to the complete authentication policy and allow explicit reauthentication when a refreshed
+  identity is unusable.
 
 ## [0.4.0] - 2026-12-11
 

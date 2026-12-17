@@ -4,13 +4,13 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio"
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { test } from "node:test"
+import { test, type TestContext } from "node:test"
 import { setTimeout as delay } from "node:timers/promises"
 import { Schema as S } from "effect"
 import { authExtensions } from "../src/auth/transport.ts"
 import { probeAuth } from "../src/auth/diagnostic.ts"
 import type { KeyStore } from "../src/auth/keychain.ts"
-import { cachedIdentity, forgetIdentity, interactiveIdentity, tokenCache } from "../src/auth/sso.ts"
+import { cachedIdentity, forgetIdentity, interactiveIdentity, tokenCache, tokenCacheIdentity } from "../src/auth/sso.ts"
 import { auth, strict, type Enterprise } from "../src/shared/config.ts"
 import { body, context, discovery, distFile, http, json, mcp, stdio } from "./helpers.ts"
 
@@ -22,6 +22,64 @@ function jwt(claims: Record<string, unknown>) {
 function claims(token: string) {
   return JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString("utf8")) as Record<string, unknown>
 }
+
+test("SSO cache identity covers auth policy but not storage preference", () => {
+  const base: Enterprise = {
+    type: "enterprise-auth",
+    issuer: "https://resource.example.com",
+    clientId: "resource-client",
+    secretEnv: "UNUSED_RESOURCE_SECRET",
+    idpTokenEndpoint: "https://sso.example.com/token",
+    idpClientId: "sso-client",
+    idpLogin: { issuer: "https://sso.example.com", scope: "openid offline_access" },
+  }
+  const legacy = [
+    2,
+    "https://sso.example.com/",
+    "https://sso.example.com/token",
+    "sso-client",
+    "browser",
+    "openid offline_access",
+    null,
+  ]
+  const expected = createHash("sha256").update(JSON.stringify(legacy)).digest("hex")
+  assert.equal(tokenCacheIdentity(base), expected, "unchanged default configs must retain their existing cache")
+
+  const policyValues: Record<string, unknown> = {
+    redirectUri: "http://127.0.0.1/callback",
+    acrValues: "urn:example:mfa",
+    loginHint: "user@example.com",
+    prompt: "login",
+    maxAge: 300,
+    forceAuthn: true,
+    wantAssertionsSigned: true,
+    wantAuthnResponseSigned: true,
+    validateInResponseTo: "never",
+    acceptedClockSkewMs: 1000,
+    maxAssertionAgeMs: 1000,
+    identifierFormat: "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent",
+    acsUrl: "http://127.0.0.1/saml/acs",
+    certificate: "public-certificate",
+    certificateFile: "/tmp/certificate.pem",
+    decryptionKeyEnv: "DECRYPTION_KEY",
+    decryptionKeyFile: "/tmp/decryption-key.pem",
+  }
+  for (const [key, value] of Object.entries(policyValues)) {
+    const config = { ...base, idpLogin: { ...base.idpLogin!, [key]: value } } as Enterprise
+    assert.notEqual(tokenCacheIdentity(config), expected, `${key} must change the cache identity`)
+  }
+  assert.notEqual(tokenCacheIdentity({ ...base, scope: "reports:read" }), expected)
+  assert.equal(
+    tokenCacheIdentity({ ...base, idpLogin: { ...base.idpLogin!, cache: "keychain" } }),
+    expected,
+    "storage preference must not force reauthentication",
+  )
+  assert.equal(
+    tokenCacheIdentity({ ...base, idpLogin: { ...base.idpLogin!, mode: "browser" } }),
+    expected,
+    "explicit defaults must retain the cache",
+  )
+})
 
 test("interactive OIDC login caches the ID token and refreshes it", async (t) => {
   const cacheDirectory = await mkdtemp(join(tmpdir(), "opencode-mcp-sso-"))
@@ -174,6 +232,118 @@ test("interactive OIDC login caches the ID token and refreshes it", async (t) =>
   assert.deepEqual(grants, ["authorization_code", "refresh_token"])
   await writeFile(cacheFile, JSON.stringify({ ...cached, version: 1 }))
   assert.equal((await cachedIdentity(config, { cacheFile })).state, "missing")
+})
+
+async function seedExpiredCache(config: Enterprise, cacheFile: string) {
+  await tokenCache(config).write(
+    { cacheFile },
+    {
+      access_token: "expired-access",
+      token_type: "Bearer",
+      refresh_token: "expired-refresh",
+      id_token: jwt({
+        iss: new URL(config.idpLogin!.issuer).href,
+        aud: config.idpClientId,
+        exp: Math.floor(Date.now() / 1000) - 10,
+      }),
+    },
+    { client_id: config.idpClientId! },
+  )
+}
+
+async function refreshConfig(t: TestContext) {
+  let idp = ""
+  let nonce = ""
+  const grants: string[] = []
+  const server = await http(t, async (req, res) => {
+    if (req.method === "GET" && req.url === "/.well-known/openid-configuration")
+      return json(res, {
+        issuer: idp,
+        authorization_endpoint: `${idp}/authorize`,
+        token_endpoint: `${idp}/token`,
+        jwks_uri: `${idp}/jwks`,
+        response_types_supported: ["code"],
+        subject_types_supported: ["public"],
+        id_token_signing_alg_values_supported: ["none"],
+        code_challenge_methods_supported: ["S256"],
+        token_endpoint_auth_methods_supported: ["client_secret_post"],
+        scopes_supported: ["openid", "offline_access"],
+      })
+    if (req.method === "GET" && req.url?.startsWith("/authorize")) {
+      const url = new URL(req.url, idp)
+      nonce = url.searchParams.get("nonce")!
+      const redirect = new URL(url.searchParams.get("redirect_uri")!)
+      redirect.searchParams.set("code", "fresh-authorization-code")
+      redirect.searchParams.set("state", url.searchParams.get("state")!)
+      redirect.searchParams.set("iss", idp)
+      res.writeHead(302, { location: redirect.href }).end()
+      return
+    }
+    if (req.method === "POST" && req.url === "/token") {
+      const form = new URLSearchParams(await body(req))
+      const grant = form.get("grant_type")!
+      grants.push(grant)
+      if (grant === "refresh_token")
+        return json(res, { access_token: "refreshed-access", token_type: "Bearer", refresh_token: "fresh-refresh" })
+      assert.equal(grant, "authorization_code")
+      return json(res, {
+        access_token: "fresh-access",
+        token_type: "Bearer",
+        refresh_token: "fresh-refresh",
+        id_token: jwt({ iss: idp, aud: "sso-client", exp: Math.floor(Date.now() / 1000) + 3600, nonce }),
+      })
+    }
+    json(res, {}, 404)
+  })
+  idp = server
+  const config: Enterprise = {
+    type: "enterprise-auth",
+    issuer: "https://resource.example.com",
+    clientId: "resource-client",
+    secretEnv: "UNUSED_RESOURCE_SECRET",
+    idpTokenEndpoint: `${idp}/token`,
+    idpClientId: "sso-client",
+    idpLogin: { issuer: idp, scope: "openid offline_access", cache: "file" },
+  }
+  return { config, grants, nonce: () => nonce }
+}
+
+test("OIDC refresh without id_token clears an expired identity when login is disabled", async (t) => {
+  const cacheDirectory = await mkdtemp(join(tmpdir(), "opencode-mcp-sso-refresh-required-"))
+  t.after(() => rm(cacheDirectory, { recursive: true, force: true }))
+  const cacheFile = join(cacheDirectory, "identity.json")
+  const { config, grants } = await refreshConfig(t)
+  await seedExpiredCache(config, cacheFile)
+  const identity = interactiveIdentity(config, {
+    cacheFile,
+    allowLogin: false,
+    open: () => assert.fail("disabled login must not open a browser"),
+  })
+  await assert.rejects(identity(), /\/mcp-sso-login/)
+  assert.deepEqual(grants, ["refresh_token"])
+  const cached = JSON.parse(await readFile(cacheFile, "utf8")) as { tokens?: unknown }
+  assert.equal(cached.tokens, undefined)
+})
+
+test("OIDC refresh without id_token falls through to explicit reauthentication", async (t) => {
+  const cacheDirectory = await mkdtemp(join(tmpdir(), "opencode-mcp-sso-refresh-login-"))
+  t.after(() => rm(cacheDirectory, { recursive: true, force: true }))
+  const cacheFile = join(cacheDirectory, "identity.json")
+  const { config, grants, nonce } = await refreshConfig(t)
+  await seedExpiredCache(config, cacheFile)
+  const identity = interactiveIdentity(config, {
+    cacheFile,
+    allowLogin: true,
+    open: async (url) => {
+      const response = await fetch(url)
+      assert.equal(response.status, 200)
+      assert.match(await response.text(), /Signed in/)
+    },
+  })
+  const token = await identity()
+  assert.deepEqual(grants, ["refresh_token", "authorization_code"])
+  assert.equal(claims(token).nonce, nonce())
+  assert.equal((await cachedIdentity(config, { cacheFile })).state, "valid")
 })
 
 test("interactive OIDC dynamically registers a client when idpClientId is omitted", async (t) => {

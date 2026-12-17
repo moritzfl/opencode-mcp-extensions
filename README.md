@@ -226,9 +226,10 @@ cached identity, and `/mcp-status probe` to check the connection. If a native MC
 sign-in, reconnect it from `/mcps`. Omit the server name when there is only one interactive SSO target. Use
 `tasks/<server>` or `events/<server>` to qualify those targets when names overlap.
 
-The cache is scoped to the IdP issuer, token endpoint, client ID, login flow, and sign-in scope. SAML also includes the
-IdP/SP settings. After upgrading from a build that keyed the cache only by issuer and client, sign in once again. Older
-entries are left untouched because the plugin cannot determine which endpoint and flow issued them.
+The cache is scoped to the IdP issuer, token endpoint, client ID, login flow, sign-in scope, and authentication policy,
+including `acrValues`, `loginHint`, `prompt`, `maxAge`, and SAML validation settings. Changing those policies requires a
+fresh sign-in; changing only the storage preference does not. Upgrading from a build that omitted policy fields from the
+cache key can therefore require one fresh sign-in when those options are set. Older entries are left untouched.
 
 ### Tasks
 

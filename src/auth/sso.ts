@@ -232,10 +232,10 @@ export type CachedIdentity = {
   storage: "keychain" | "file"
 }
 
-export function tokenCache(config: Enterprise) {
+export function tokenCacheIdentity(config: Enterprise): string {
   const login = config.idpLogin
   if (!login) throw new Error("Missing idpLogin configuration.")
-  const identity = [
+  const identity: unknown[] = [
     2,
     endpoint(login.issuer).href,
     endpoint(config.idpTokenEndpoint).href,
@@ -252,8 +252,36 @@ export function tokenCache(config: Enterprise) {
         ]
       : null,
   ]
-  const key = createHash("sha256").update(JSON.stringify(identity)).digest("hex")
-  return new TokenCache(login, key)
+  // Preserve the legacy key for unchanged default configs. Append only policy
+  // fields that were not covered by that key; storage preference is irrelevant.
+  const additionalPolicy = {
+    redirectUri: login.redirectUri ? endpoint(login.redirectUri).href : undefined,
+    acrValues: login.acrValues,
+    loginHint: login.loginHint,
+    prompt: login.prompt,
+    maxAge: login.maxAge,
+    forceAuthn: login.forceAuthn,
+    wantAssertionsSigned: login.wantAssertionsSigned,
+    wantAuthnResponseSigned: login.wantAuthnResponseSigned,
+    validateInResponseTo: login.validateInResponseTo,
+    acceptedClockSkewMs: login.acceptedClockSkewMs,
+    maxAssertionAgeMs: login.maxAssertionAgeMs,
+    identifierFormat: login.identifierFormat,
+    acsUrl: login.acsUrl ? endpoint(login.acsUrl).href : undefined,
+    certificate: login.certificate,
+    certificateFile: login.certificateFile,
+    decryptionKeyEnv: login.decryptionKeyEnv,
+    decryptionKeyFile: login.decryptionKeyFile,
+    resourceScope: login.mode === "saml" ? undefined : config.scope,
+  }
+  if (Object.values(additionalPolicy).some((value) => value !== undefined)) identity.push(additionalPolicy)
+  return createHash("sha256").update(JSON.stringify(identity)).digest("hex")
+}
+
+export function tokenCache(config: Enterprise) {
+  const login = config.idpLogin
+  if (!login) throw new Error("Missing idpLogin configuration.")
+  return new TokenCache(login, tokenCacheIdentity(config))
 }
 
 export async function cachedIdentity(config: Enterprise, options: LoginOptions = {}): Promise<CachedIdentity> {
@@ -711,9 +739,19 @@ export function interactiveIdentity(config: Enterprise, options: LoginOptions = 
             refresh_token: refreshed.refresh_token ?? latest.tokens.refresh_token,
             issuer: issuer.href,
           }
-          const token = idToken(tokens, issuer.href, idpClient.client_id)
-          await cache.write(options, tokens, config.idpClientId ? undefined : idpClient)
-          return token
+          let token: string | undefined
+          try {
+            token = idToken(tokens, issuer.href, idpClient.client_id)
+          } catch {
+            // A refresh may omit id_token. Reuse it only while it remains valid;
+            // otherwise clear it and permit the explicit sign-in below.
+            await cache.write(options, undefined, config.idpClientId ? undefined : client)
+            if (!options.allowLogin) throw new SsoSignInRequired(options.server)
+          }
+          if (token) {
+            await cache.write(options, tokens, config.idpClientId ? undefined : idpClient)
+            return token
+          }
         } catch (error) {
           if (!(
             error instanceof OAuthError &&
