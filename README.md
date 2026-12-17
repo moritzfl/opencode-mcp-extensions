@@ -103,7 +103,9 @@ endpoint pin prevents a changed card from redirecting future connections or cred
 ```
 
 `remote` selects a zero-based entry and defaults to `0`. Set `variables` for URL placeholders and `headersFromEnv` for
-required header values. The plugin never installs local commands from a card.
+required header values. The plugin never installs local commands from a card. Model-visible discovery output omits
+`value` and `default` for inputs marked `isSecret`; supply those values through the approved environment or
+configuration references instead.
 
 ### Machine and enterprise authorization
 

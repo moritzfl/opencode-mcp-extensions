@@ -7,6 +7,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- Omit secret-marked Server Card input values from model-visible discovery output without changing connection setup.
+
 ## [0.4.0] - 2026-12-11
 
 ### Removed

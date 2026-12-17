@@ -70,6 +70,38 @@ const card = S.Struct({
 })
 const parseCard = S.decodeUnknownSync(card)
 type Card = typeof card.Type
+
+type Input = { isSecret?: boolean; value?: string; default?: string }
+function redactInput<T extends Input>(input: T): T {
+  if (input.isSecret !== true) return input
+  const redacted = { ...input }
+  delete redacted.value
+  delete redacted.default
+  return redacted
+}
+
+/** Remove secret values only at the model-output boundary; connection setup uses the original card. */
+export function redactCardSecrets(card: Card): Card {
+  return {
+    ...card,
+    ...(card.remotes
+      ? {
+          remotes: card.remotes.map((remote) => ({
+            ...remote,
+            ...(remote.headers ? { headers: remote.headers.map(redactInput) } : {}),
+            ...(remote.variables
+              ? {
+                  variables: Object.fromEntries(
+                    Object.entries(remote.variables).map(([name, input]) => [name, redactInput(input)]),
+                  ),
+                }
+              : {}),
+          })),
+        }
+      : {}),
+  }
+}
+
 type Registration = { type: "remote"; url: string; protocol?: "2026-07-28"; headers?: Record<string, string> }
 
 export async function discover(source: typeof sourceConfig.Type, signal?: AbortSignal): Promise<Card[]> {
@@ -277,7 +309,7 @@ export default {
             action: "mcp_discover_cards",
             resources: [source],
           })
-          return { content: JSON.stringify(await lookup(source, call.signal)) }
+          return { content: JSON.stringify((await lookup(source, call.signal)).map(redactCardSecrets)) }
         },
       }),
     )

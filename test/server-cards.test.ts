@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { connection, discover } from "../src/server-cards.ts"
-import { http, json } from "./helpers.ts"
+import { connection, discover, redactCardSecrets } from "../src/server-cards.ts"
+import { context, http, json } from "./helpers.ts"
 
 test("catalog, hosted card, inline card and pinned server selection", async (t) => {
   const make = (name: string, url: string, supportedProtocolVersions?: string[]) => ({
@@ -34,4 +34,55 @@ test("catalog, hosted card, inline card and pinned server selection", async (t) 
     url: `${url}/other`,
   })
   assert.throws(() => connection(list, { ...choice, endpoint: `${url}/changed` }), /differs/)
+})
+
+test("model output redacts secret card inputs without mutating connection data", async (t) => {
+  const card = {
+    $schema: "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json" as const,
+    name: "org.example/secret",
+    version: "1",
+    description: "Example",
+    remotes: [
+      {
+        type: "streamable-http" as const,
+        url: "https://reports.example.com/mcp",
+        variables: {
+          region: { default: "us-east", isSecret: false },
+          token: {
+            default: "default-secret",
+            value: "value-secret",
+            choices: ["choice-a", "choice-b"],
+            isSecret: true,
+          },
+        },
+        headers: [
+          { name: "X-Region", default: "us-east", isSecret: false },
+          { name: "X-API-Key", value: "header-secret", isSecret: true },
+        ],
+      },
+    ],
+  }
+  const redacted = redactCardSecrets(card)
+  const remote = redacted.remotes![0]!
+  assert.equal(remote.variables!.region.default, "us-east")
+  assert.equal(remote.variables!.token.isSecret, true)
+  assert.equal("value" in remote.variables!.token, false)
+  assert.equal("default" in remote.variables!.token, false)
+  assert.deepEqual(remote.variables!.token.choices, ["choice-a", "choice-b"])
+  assert.equal(remote.headers![0]!.default, "us-east")
+  assert.equal("value" in remote.headers![1]!, false)
+  assert.equal(card.remotes[0]!.variables!.token.value, "value-secret")
+  assert.equal(card.remotes[0]!.variables!.token.default, "default-secret")
+  assert.equal(card.remotes[0]!.headers![1]!.value, "header-secret")
+
+  const url = await http(t, (_req, res) => json(res, card))
+  const ctx = context({ "server-cards": { sources: { test: { type: "card", url: `${url}/card` } } } })
+  t.after(await ctx.load())
+  const output = await ctx.run("mcp_discover_cards", { source: "test" })
+  for (const secret of ["default-secret", "value-secret", "header-secret"])
+    assert.ok(!output.includes(secret), `model output leaked ${secret}`)
+  const [publicCard] = JSON.parse(output) as [typeof redacted]
+  assert.equal(publicCard.remotes![0]!.variables!.token.isSecret, true)
+  assert.equal("value" in publicCard.remotes![0]!.variables!.token, false)
+  assert.equal("value" in publicCard.remotes![0]!.headers![1]!, false)
 })
