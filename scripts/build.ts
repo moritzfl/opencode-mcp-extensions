@@ -1,8 +1,6 @@
-import { readdir, readFile, realpath, writeFile } from "node:fs/promises"
+import { cp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { build } from "esbuild"
-import { build as buildGui } from "vite"
-import { gui } from "@opencode/plugin/gui/vite"
 
 const bundledPackages = new Set<string>()
 
@@ -30,22 +28,27 @@ const server = await build({
 })
 collectPackages(Object.keys(server.metafile.inputs))
 
-await buildGui({
-  configFile: false,
-  plugins: [
-    gui({ entry: "src/tasks/gui.tsx" }),
-    {
-      name: "collect-bundled-packages",
-      generateBundle(_options, bundle) {
-        for (const output of Object.values(bundle)) {
-          if (output.type === "chunk") collectPackages(output.moduleIds)
-        }
-      },
-    },
-  ],
-  esbuild: { jsx: "automatic" },
-  build: { emptyOutDir: false },
+// Psychoscript loads CommonJS directly. Bundle shared TypeScript logic but
+// leave the two host-provided modules external.
+await rm("dist/gui", { recursive: true, force: true })
+await rm("dist/gui-experimental.cjs", { force: true })
+const gui = await build({
+  entryPoints: { "gui/init": "src/tasks/gui/index.ts" },
+  outdir: "dist",
+  platform: "browser",
+  target: "es2022",
+  format: "cjs",
+  bundle: true,
+  external: ["@opencode/plugin", "@opencode/ui"],
+  metafile: true,
 })
+collectPackages(Object.keys(gui.metafile.inputs))
+
+const pkg = JSON.parse(await readFile("package.json", "utf8"))
+const manifest = await readFile("src/tasks/gui/plugin.toml", "utf8")
+if (!/^version\s*=/m.test(manifest)) throw new Error("GUI manifest has no version field")
+await writeFile("dist/gui/plugin.toml", manifest.replace(/^version\s*=.*$/m, `version = "${pkg.version}"`))
+await cp("src/tasks/gui/locales", "dist/gui/locales", { recursive: true })
 
 const packageDirectories = new Set(await Promise.all([...bundledPackages].map((directory) => realpath(directory))))
 const notices = await Promise.all(

@@ -150,12 +150,16 @@ for (const [profile, settings] of Object.entries(profiles)) {
         (await get<ServerList>("/api/mcp")).data.some((s) => s.name === "probe" && s.status.status === "connected"),
       )
       assert.ok(methods.includes("server/discover"))
-      const experimental = profile === "experimental"
-      const skills = !mcpFlags.includes("mcp_skills") || experimental
       const { data: uiFlags } = await get<{ data: Record<string, boolean> }>("/api/experimental/flag")
+      const hasSkillsFlag = Object.hasOwn(uiFlags, "mcp_skills")
       const hasAppsFlag = Object.hasOwn(uiFlags, "mcp_apps")
-      if (process.env.TEST_MCP_FLAGS !== undefined) assert.equal(hasAppsFlag, mcpFlags.includes("mcp_apps"))
-      if (hasAppsFlag) assert.equal(uiFlags.mcp_apps, experimental)
+      // Newer hosts remove flags when a capability becomes unconditional. Use
+      // effective host behavior rather than assuming a particular default.
+      const skills = hasSkillsFlag ? uiFlags.mcp_skills : true
+      if (process.env.TEST_MCP_FLAGS !== undefined) {
+        assert.equal(hasSkillsFlag, mcpFlags.includes("mcp_skills"))
+        assert.equal(hasAppsFlag, mcpFlags.includes("mcp_apps"))
+      }
       const expected = {
         [prefix + "events"]: {},
         ...(skills ? { [prefix + "skills"]: {} } : {}),
@@ -177,7 +181,7 @@ for (const [profile, settings] of Object.entries(profiles)) {
           sessionID: session.id,
           uri: view.uri,
         })
-        if (experimental) assert.deepEqual((await resource).data.contents, [{ type: "text", ...view }])
+        if (uiFlags.mcp_apps) assert.deepEqual((await resource).data.contents, [{ type: "text", ...view }])
         else await assert.rejects(resource, /HTTP 403/)
       }
       assert.deepEqual([...new Set(paths)], ["/mcp"])
@@ -199,7 +203,7 @@ type PluginInfo = {
   features: { server?: true; gui?: true }
   state: { status: string; error?: string }
 }
-type Bundle = { data: { code: string; revision: string; options: unknown } }
+type Bundle = { data: { directory: string; manifest: string; revision: string; options: unknown } }
 function loadSuite(service: Service, version?: string, target = latest) {
   return until(async () => {
     const { data } = await service.api<{ data: PluginInfo[] }>("/api/plugin")
@@ -213,7 +217,7 @@ function loadSuite(service: Service, version?: string, target = latest) {
 }
 
 test(
-  "clean OpenCode loads the suite idle, then applies extension options and serves its Desktop bundle",
+  "clean OpenCode loads the suite idle, then applies extension options and serves its Desktop manifest",
   { skip: !testSuite },
   async (t) => {
     const requests: string[] = []
@@ -272,7 +276,11 @@ test(
     const gui = async (api: Service["api"]) => (await api<Bundle>(`/api/plugin/gui?id=${suite}`)).data
     const initial = await gui(idle.api)
     assert.deepEqual(initial.options, {})
-    assert.equal(initial.code, await readFile(distFile("gui-experimental.cjs"), "utf8"))
+    assert.equal(await readFile(initial.manifest, "utf8"), await readFile(distFile("gui/plugin.toml"), "utf8"))
+    assert.equal(
+      await readFile(join(initial.directory, "init.js"), "utf8"),
+      await readFile(distFile("gui/init.js"), "utf8"),
+    )
     assert.deepEqual((await idle.api<ServerList>("/api/mcp")).data, [])
     assert.deepEqual(requests, [])
     const pending = (api: Service["api"]) => api("/api/rpc/mcp-tasks/pending", { input: { sessionID: "ses_probe" } })

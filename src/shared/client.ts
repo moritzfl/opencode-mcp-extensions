@@ -154,3 +154,8 @@ export function visibleResult(result: unknown) {
   if (result.structuredContent !== undefined) content.push(JSON.stringify(result.structuredContent))
   return content.join("\n") || (result.isError ? "MCP tool failed." : "MCP tool completed.")
 }
+
+export function visibleError(result: unknown) {
+  const text = visibleResult(result)
+  return text === "MCP tool failed." ? text : `MCP tool failed.\n${text}`
+}

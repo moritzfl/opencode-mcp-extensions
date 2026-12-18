@@ -4,7 +4,7 @@ import { fromJsonSchema } from "@modelcontextprotocol/client"
 import { createHash } from "node:crypto"
 import { address, endpoint, env, envName, serverName, strict, text } from "./shared/config.ts"
 import { registerProbe, type Check } from "./shared/diagnostics.ts"
-import { object, message } from "./shared/types.ts"
+import { object, message, type Json } from "./shared/types.ts"
 
 const cardType = "application/mcp-server-card+json"
 const catalogType = "application/ai-catalog+json"
@@ -204,6 +204,21 @@ export default {
       .update(JSON.stringify([ctx.location.directory, ctx.location.workspaceID]))
       .digest("hex")}:`
     const saved = new Map<string, Registration>()
+    async function rollback(name: string, value: Json | undefined, selected: Registration | undefined, cause: unknown) {
+      try {
+        if (value === undefined) await ctx.storage.remove(prefix + name)
+        else await ctx.storage.set(prefix + name, value)
+      } catch (error) {
+        throw new AggregateError([cause, error], "Server Card reload and storage rollback failed")
+      }
+      if (selected) saved.set(name, selected)
+      else saved.delete(name)
+      try {
+        await ctx.mcp.reload()
+      } catch (error) {
+        throw new AggregateError([cause, error], "Server Card reload and rollback failed")
+      }
+    }
     let after: string | undefined
     do {
       const page = await ctx.storage.scan({ prefix, after, limit: 100 })
@@ -255,9 +270,16 @@ export default {
               throw new Error("Use options.server-cards.servers to approve card-provided HTTP headers.")
             await ctx.permission.assert({ sessionID, action: "mcp_card_connect", resources: [selected.url] })
             const { url, protocol } = selected
-            await ctx.storage.set(prefix + name, { url, ...(protocol && { protocol }) })
-            saved.set(name, selected)
-            await ctx.mcp.reload()
+            const previous = await ctx.storage.get(prefix + name)
+            const previousSaved = saved.get(name)
+            try {
+              await ctx.storage.set(prefix + name, { url, ...(protocol && { protocol }) })
+              saved.set(name, selected)
+              await ctx.mcp.reload()
+            } catch (error) {
+              await rollback(name, previous, previousSaved, error)
+              throw error
+            }
             await ctx.session.synthetic({
               sessionID,
               text: `Registered MCP server ${name}: ${selected.url}`,
@@ -278,9 +300,15 @@ export default {
           changing.add(name)
           try {
             await ctx.permission.assert({ sessionID, action: "mcp_card_forget", resources: [selected.url] })
-            await ctx.storage.remove(prefix + name)
-            saved.delete(name)
-            await ctx.mcp.reload()
+            const previous = await ctx.storage.get(prefix + name)
+            try {
+              await ctx.storage.remove(prefix + name)
+              saved.delete(name)
+              await ctx.mcp.reload()
+            } catch (error) {
+              await rollback(name, previous, selected, error)
+              throw error
+            }
             await ctx.session.synthetic({
               sessionID,
               text: `Removed saved Server Card selection ${name}.`,

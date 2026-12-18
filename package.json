@@ -1,12 +1,12 @@
 {
   "name": "opencode-mcp-extensions",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "packageManager": "bun@1.4.5",
-  "description": "MCP Server Cards, machine and enterprise auth, Tasks, and Events adapters for OpenCode 2.x",
+  "description": "MCP Server Cards, machine and enterprise auth, Tasks, and Events adapters for OpenCode 2.6+",
   "type": "module",
   "exports": {
     ".": "./dist/server.js",
-    "./gui-experimental": "./dist/gui-experimental.cjs"
+    "./gui-experimental": "./dist/gui/plugin.toml"
   },
   "license": "Apache-2.0",
   "repository": {
@@ -26,7 +26,7 @@
   "files": [
     "CHANGELOG.md",
     "dist/server.js",
-    "dist/gui-experimental.cjs",
+    "dist/gui",
     "dist/proxy.js",
     "dist/relay.js",
     "dist/THIRD-PARTY-NOTICES.txt",
@@ -44,12 +44,13 @@
   "scripts": {
     "build": "bun scripts/build.ts",
     "smoke": "bun scripts/smoke.ts",
+    "smoke:desktop": "bun scripts/desktop-smoke.ts",
     "prepack": "bun run build && bun run smoke",
     "test": "bun run build && node --experimental-strip-types --test test/*.test.ts",
     "drift:spec": "bun scripts/drift.ts spec",
     "drift:opencode": "bun scripts/drift.ts opencode",
     "drift:probe": "bun scripts/probe-opencode.ts",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p src/tasks/gui/tsconfig.json",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },
@@ -58,18 +59,15 @@
     "@modelcontextprotocol/ext-tasks": "0.2.3",
     "@modelcontextprotocol/server": "2.5.0",
     "@node-saml/node-saml": "5.2.0",
-    "@opencode/plugin": "2.5.1",
+    "@opencode/client": "2.6.3",
+    "@opencode/plugin": "2.6.3",
     "@types/bun": "1.4.5",
     "@types/node": "^22.20.8",
     "effect": "4.2.1",
     "esbuild": "^0.28.2",
-    "playwright-core": "1.66.0",
     "prettier": "3.10.3",
     "samlify": "2.15.1",
-    "solid-js": "^1.9.21",
-    "typescript": "7.0.2",
-    "vite": "7.3.8",
-    "vite-plugin-solid": "^2.11.17"
+    "typescript": "7.0.2"
   },
   "dependencies": {
     "@napi-rs/keyring": "2.1.3"

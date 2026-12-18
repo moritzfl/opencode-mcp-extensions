@@ -4,8 +4,8 @@
 [![npm downloads](https://img.shields.io/npm/dt/opencode-mcp-extensions?logo=npm&label=downloads)](https://www.npmjs.com/package/opencode-mcp-extensions)
 [![GitHub stars](https://img.shields.io/github/stars/moritzfl/opencode-mcp-extensions?style=flat&logo=github&label=stars)](https://github.com/moritzfl/opencode-mcp-extensions/stargazers)
 
-Five configurable MCP extensions for OpenCode 2.4.5 and newer, including **poll and webhook** delivery for OpenCode's
-native MCP Events support.
+Five configurable MCP extensions for OpenCode 2.6.3 and newer, including **poll and webhook** delivery for OpenCode's
+native MCP Events support and a native Psychoscript Tasks panel for Desktop.
 
 ## Native MCP extensions in OpenCode
 
@@ -13,11 +13,12 @@ As soon as OpenCode ships a complete implementation of an
 [MCP extension](https://modelcontextprotocol.io/extensions/overview) out of the box, this plugin drops its own
 implementation. Where native support is partial, the plugin covers only the missing functionality.
 
-| Extension       | First OpenCode release                                                                                             | Native support in OpenCode 2.5.1                                                                                                                                                                                         |
-| --------------- | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| MCP Events      | [2.3.0](https://github.com/anomalyco/opencode/releases/tag/v2.3.0) (2026-11-13)                                    | **Push only.** Initially opt-in; enabled by default since [2.4.0](https://github.com/anomalyco/opencode/releases/tag/v2.4.0). Poll and webhook delivery require the [Events adapter](#events-poll-and-webhook-delivery). |
-| Skills over MCP | [2.4.2](https://github.com/anomalyco/opencode/blob/v2.4.2/packages/schema/src/config/flag.ts#L27-L28) (2026-11-26) | Set `experimental.mcp_skills` to `true` to load skills as `<server>:<skill>`.                                                                                                                                            |
-| MCP Apps        | [2.5.0](https://github.com/anomalyco/opencode/releases/tag/v2.5.0) (2026-12-09)                                    | Set `experimental.mcp_apps` to `true` for interactive tool views in Desktop.                                                                                                                                             |
+| Extension       | First OpenCode release                                                                                             | Native support in OpenCode 2.6.3                                                                                              |
+| --------------- | ------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| MCP Events      | [2.3.0](https://github.com/anomalyco/opencode/releases/tag/v2.3.0) (2026-11-13)                                    | **Push only**, enabled by default. Poll and webhook delivery require the [Events adapter](#events-poll-and-webhook-delivery). |
+| Skills over MCP | [2.4.2](https://github.com/anomalyco/opencode/blob/v2.4.2/packages/schema/src/config/flag.ts#L27-L28) (2026-11-26) | **Enabled by default.** Loads skills as `<server>:<skill>`; no experimental flag is required.                                 |
+| MCP Apps        | [2.5.0](https://github.com/anomalyco/opencode/releases/tag/v2.5.0) (2026-12-09)                                    | Experimental. Set `experimental.mcp_apps` to `true` for interactive tool views in Desktop.                                    |
+| MCP Tasks       | Not in 2.6.3                                                                                                       | No detached Tasks implementation. This package supplies durable Tasks, native forms, and the Psychoscript Desktop panel.      |
 
 ## Install from npm
 
@@ -255,10 +256,11 @@ still reports the same question after a restart. An upstream TTL can expire duri
 the command palette or the **+** panel menu to see running tasks. **Go to questions** focuses the question area;
 **Request cancellation** stays visible until the server reports a terminal state.
 
-Open the originating session in Desktop to answer. A single Yes/No field or a closed list of two to five options uses
-OpenCode's numbered Question panel. Select a row and click **Submit**. **No** answers the question; **Dismiss** cancels
-the input request. Longer lists, multiple fields, and free-text fields use the native form. The assistant can explain
-the question; the person using the panel supplies the answer.
+Open the originating session in Desktop 2.6.3 or newer to answer. A single Yes/No field or a closed list of two to five
+options uses OpenCode's native question dock. **No** preserves a `false` answer; **Dismiss** cancels the input request.
+Longer lists, multiple fields, and free-text fields use the native form. The assistant can explain the question; the
+person using the panel supplies the answer. The Tasks panel and forms follow the routed session's server and workspace,
+and an offline window does not issue sync requests.
 
 In the TUI or through ACP, short questions include numbered choices and a request code. For example, choose option 2 or
 dismiss the request with:
@@ -281,14 +283,14 @@ offer sampling or access to filesystem roots.
 The answer command handles input after the server issues a task handle. A synchronous request for input before task
 creation is reported to the caller.
 
-![OpenCode Desktop Question panel showing three ways to interpret Python](docs/screenshots/04-task-input.png)
+![OpenCode 2.6.3 Tasks panel and three-choice Python question, using fixture data](docs/screenshots/04-task-input.png)
 
 <details>
 <summary>Task completion and Yes/No screenshots</summary>
 
-![Completed research task and its report in the originating conversation](docs/screenshots/05-task-completed.png)
+![Completed research task and its visible report in the originating conversation, using fixture data](docs/screenshots/05-task-completed.png)
 
-![Yes/No Question panel showing No selected and a separate Dismiss action](docs/screenshots/08-task-yes-no.png)
+![Yes/No question dock with No highlighted and a separate dismiss control, using fixture data](docs/screenshots/08-task-yes-no.png)
 
 </details>
 
@@ -322,20 +324,21 @@ server-granted lease, and unsubscribes on cancellation. `prefer` chooses the mod
 other configured mode is used when only that one is available.
 
 <details>
-<summary>Native OpenCode automation screenshots: polling and webhook delivery</summary>
+<summary>Native OpenCode Automation fixtures: poll and webhook event triggers</summary>
 
-![OpenCode event automation showing output from a polled clock tick](docs/screenshots/06-event-poll.png)
+![Native Automations detail for a poll-relay clock.tick fixture](docs/screenshots/06-event-poll.png)
 
-![OpenCode event automation showing output from a signed deployment webhook](docs/screenshots/07-event-webhook.png)
+![Native Automations detail for a webhook-relay deployment.complete fixture](docs/screenshots/07-event-webhook.png)
 
 </details>
 
 ## Verification
 
-`bun run test` builds the plugin and tests against mocked MCP, authorization, and webhook endpoints on loopback. Set
-`TEST_OPENCODE` to an OpenCode binary matching the SDK version in [`package.json`](package.json) to also test on a clean
-host. Set `TEST_CHROMIUM` to a Chrome or Chromium executable to test the compiled Desktop bundle in a browser. Set
-`TEST_KEYCHAIN=1` to run the native OS keychain probe; CI does this on macOS, Windows, and Linux with Secret Service.
+`bun run test` builds the plugin and tests against mocked MCP, authorization, and webhook endpoints on loopback. The
+Desktop tests evaluate the built CommonJS bundle with host mocks for signals, timers, routed sessions, native forms, and
+UI nodes; no browser or DOM is involved. Set `TEST_OPENCODE` to an OpenCode binary matching the SDK version in
+[`package.json`](package.json) to also test on a clean host. Set `TEST_KEYCHAIN=1` to run the native OS keychain probe;
+CI does this on macOS, Windows, and Linux with Secret Service.
 
 ```sh
 bun run typecheck
@@ -343,29 +346,38 @@ bun run format:check
 TEST_OPENCODE="$(command -v opencode)" bun run test
 ```
 
+On Linux x64 or arm64, `bun run smoke:desktop` verifies the feed-pinned AppImage's size and SHA-256, then opens the
+Tasks panel in native Desktop and checks its log, element tree, accessibility tree, and PNG. Set `TEST_OPENCODE_DESKTOP`
+to reuse an existing AppImage, or `TEST_DESKTOP_SMOKE_KEEP=1` to retain capture evidence. macOS verification uses the
+same flags against a checksum-verified, read-only mounted DMG.
+
 ### Release verification
 
 `npm pack` rebuilds and smoke-tests a real tarball. With `TEST_OPENCODE`, a clean host installs it by name from a local
-npm registry fixture, checks per-extension options and Desktop discovery, and exercises `@latest` and an exact pin. With
-`TEST_CHROMIUM`, the packed Desktop bundle is tested against the browser fixtures.
+npm registry fixture, checks per-extension options and the Psychoscript manifest descriptor, runs the CommonJS tests
+against the packed files, and exercises `@latest` and an exact pin.
 
 ```sh
 TEST_OPENCODE="$(command -v opencode)" npm pack --dry-run
+bun run smoke:desktop # Linux x64/arm64
 ```
 
-The package contains the built server and Desktop entries, the auth and relay helpers, [release notes](CHANGELOG.md),
-screenshots, and bundled third-party notices.
+The native smoke uses the developer plugin tier. It does not replace the pre-release gate: install the packed tarball in
+a clean Desktop host, approve the `server-write` capability prompt, and answer and cancel one real task interactively.
+
+The package contains the built server, `dist/gui/plugin.toml`, CommonJS and locale files, the auth and relay helpers,
+[release notes](CHANGELOG.md), screenshots, and bundled third-party notices.
 
 ## Upstream drift checks
 
 [MCP upstream drift](.github/workflows/drift.yml) runs daily at **05:17 UTC** on GitHub Actions and accepts a manual
 **Run workflow**. Each check reports independently:
 
-| Local command            | What triggers review                                                                                                                                                                                                                                                               |
-| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `bun run drift:spec`     | A new or promoted Beta/Stable extension in the [official MCP catalog](https://modelcontextprotocol.io/extensions/overview), a changed method or published extension specification, or a new or revised dated core protocol. Draft and Experimental publications are excluded.      |
-| `bun run drift:opencode` | Changes to the latest stable V2 tag **or** the development branch: MCP-related experimental flags, negotiation and transport code, extension identifiers, wire methods and SDK dependencies. Source changes are leads for review, not proof of support.                            |
-| `bun run drift:probe`    | A plugin-free copy of the newest V2 release behaves differently. It checks extension negotiation, Skills registration, App resource reads and card requests with default and experimental flags. It also checks whether native OAuth performs a headless client-credentials grant. |
+| Local command            | What triggers review                                                                                                                                                                                                                                                                                                                        |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bun run drift:spec`     | A new or promoted Beta/Stable extension in the [official MCP catalog](https://modelcontextprotocol.io/extensions/overview), a changed method or published extension specification, or a new or revised dated core protocol. Draft and Experimental publications are excluded.                                                               |
+| `bun run drift:opencode` | Changes to the latest stable V2 tag **or** the development branch: MCP-related experimental flags, negotiation and transport code, extension identifiers, wire methods and SDK dependencies, plus the Desktop plugin contract, Psychoscript host/runtime, and Desktop toolchain. Source changes are leads for review, not proof of support. |
+| `bun run drift:probe`    | A plugin-free copy of the newest V2 release behaves differently. It checks extension negotiation, Skills registration, App resource reads and card requests with default and experimental flags. It also checks whether native OAuth performs a headless client-credentials grant.                                                          |
 
 The source checks resolve live Git refs on every run. They exit `0` for no relevant changes, `1` for drift (with changed
 items and upstream comparison links), and `2` if the check could not complete. They cache Git objects locally;

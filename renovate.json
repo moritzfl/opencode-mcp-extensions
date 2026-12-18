@@ -45,18 +45,13 @@
     },
     {
       "matchManagers": ["bun"],
-      "matchPackageNames": ["@opencode/plugin", "effect"],
+      "matchPackageNames": ["@opencode/client", "@opencode/plugin", "effect"],
       "groupName": "OpenCode SDK and Effect"
     },
     {
       "matchManagers": ["bun"],
       "matchPackageNames": ["@napi-rs/keyring", "@node-saml/node-saml"],
       "groupName": "Native keychain and SAML"
-    },
-    {
-      "matchManagers": ["bun"],
-      "matchPackageNames": ["solid-js", "vite", "vite-plugin-solid"],
-      "groupName": "Desktop build tooling"
     }
   ]
 }

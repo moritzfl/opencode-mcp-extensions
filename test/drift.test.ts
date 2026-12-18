@@ -150,3 +150,31 @@ test("OpenCode watch: independent development and stable refs, opt-in flags and 
   assert.match(released, /- experimental\.mcp_tasks/)
   assert.match(released, /\+ experimental\.mcp_tasks/)
 })
+
+test("OpenCode watch includes the Desktop plugin contract", async (t) => {
+  const f = await fixture(t)
+  const host = await f.repository("anomalyco/opencode", "dev")
+  await host.commit({
+    "packages/schema/src/config/flag.ts": 'export const registry = {\n  other: "Unrelated",\n} as const\n',
+    "packages/core/src/mcp/client.ts": 'export const method = "events/list"',
+    "packages/core/package.json": '{"dependencies":{"@modelcontextprotocol/client":"2.0.0"}}',
+  })
+  host.git("tag", "v2.10.0")
+  f.check(0, "opencode", "--write-baseline")
+
+  await host.commit({ "packages/desktop/crates/opencode-plugin-spec/contract.json": '{"contract":"1.21"}' })
+  const contract = f.check(1, "opencode")
+  assert.match(contract, /\+ packages\/desktop\/crates\/opencode-plugin-spec\/contract\.json/)
+
+  await host.commit({ "packages/plugin/src/host.ts": 'export const gui = "psychoscript"' })
+  const hostEntry = f.check(1, "opencode")
+  assert.match(hostEntry, /\+ packages\/plugin\/src\/host\.ts/)
+
+  await host.commit({ "packages/desktop/apps/desktop/src/plugin_host/runtime/sources.rs": "// runtime change" })
+  const runtime = f.check(1, "opencode")
+  assert.match(runtime, /\+ packages\/desktop\/apps\/desktop\/src\/plugin_host\/runtime\/sources\.rs/)
+
+  await host.commit({ "packages/desktop/Cargo.toml": '[package]\nname = "desktop"\n' })
+  const toolchain = f.check(1, "opencode")
+  assert.match(toolchain, /\+ packages\/desktop\/Cargo\.toml/)
+})

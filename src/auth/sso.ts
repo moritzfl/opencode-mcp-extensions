@@ -118,11 +118,17 @@ export async function bindLoopback(server: Server, configured: URL) {
   return url
 }
 
-async function callbackServer(requested: URL | undefined, state: string, timeoutMs: number): Promise<Callback> {
+async function callbackServer(
+  requested: URL | undefined,
+  state: string,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<Callback> {
+  signal?.throwIfAborted()
   const configured = requested ?? new URL("http://127.0.0.1:0/callback")
 
   let settle: ((value: { code: string; iss?: string }) => void) | undefined
-  let fail: ((error: Error) => void) | undefined
+  let fail: ((error: unknown) => void) | undefined
   const result = new Promise<{ code: string; iss?: string }>((resolve, reject) => {
     settle = resolve
     fail = reject
@@ -161,6 +167,9 @@ async function callbackServer(requested: URL | undefined, state: string, timeout
   })
 
   const url = await bindLoopback(server, configured)
+  const abort = () => fail?.(signal?.reason)
+  if (signal?.aborted) abort()
+  else signal?.addEventListener("abort", abort, { once: true })
 
   const timer = setTimeout(() => fail?.(new Error("Timed out waiting for the identity provider sign-in.")), timeoutMs)
   timer.unref()
@@ -171,6 +180,7 @@ async function callbackServer(requested: URL | undefined, state: string, timeout
     wait: () => result,
     close: async () => {
       clearTimeout(timer)
+      signal?.removeEventListener("abort", abort)
       server.closeAllConnections()
       await new Promise<void>((resolve) => server.close(() => resolve()))
     },
@@ -622,7 +632,9 @@ export function interactiveIdentity(config: Enterprise, options: LoginOptions = 
     await open(target)
     let interval = Math.max(1, pollInterval)
     for (;;) {
-      await delay(Math.max(0, Math.min(interval * 1000, deadline - Date.now())))
+      await delay(Math.max(0, Math.min(interval * 1000, deadline - Date.now())), undefined, {
+        signal: options.signal,
+      })
       if (Date.now() >= deadline) throw new Error("Timed out waiting for the identity provider sign-in.")
       const poll = new URLSearchParams({
         grant_type: "urn:ietf:params:oauth:grant-type:device_code",
@@ -661,8 +673,10 @@ export function interactiveIdentity(config: Enterprise, options: LoginOptions = 
       loginConfig.redirectUri ? endpoint(loginConfig.redirectUri) : undefined,
       state,
       timeout,
+      options.signal,
     )
     try {
+      options.signal?.throwIfAborted()
       client ??= await registerClient(issuer, {
         metadata: issuerMetadata,
         clientMetadata: {

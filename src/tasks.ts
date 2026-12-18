@@ -19,7 +19,15 @@ import { probeServers } from "./auth/diagnostic.ts"
 import { registerSso } from "./auth/commands.ts"
 import { servers, strict } from "./shared/config.ts"
 import { registerProbe } from "./shared/diagnostics.ts"
-import { catalog, fingerprint, permit, upstreams, visibleResult, visibleToModel } from "./shared/client.ts"
+import {
+  catalog,
+  fingerprint,
+  permit,
+  upstreams,
+  visibleError,
+  visibleResult,
+  visibleToModel,
+} from "./shared/client.ts"
 import { object, asJson, message, type Args, type PermissionCall, type ToolCall } from "./shared/types.ts"
 import { input } from "./shared/schema.ts"
 import { argumentHeaders } from "./shared/headers.ts"
@@ -43,6 +51,7 @@ const recordSchema = S.Struct({
   binding: S.String,
   sessionID: S.String,
   pollIntervalMs: S.Number,
+  notified: S.optionalKey(S.String),
   notifiedInput: S.optionalKey(S.String),
   answered: S.optionalKey(S.Array(S.String)),
 })
@@ -51,7 +60,7 @@ type TaskWatch = {
   record: TaskRecord
   forms?: NonNullable<ReturnType<typeof taskForm>>[]
   answered: Set<string>
-  notifiedInput?: string
+  notified?: string
   saving: Promise<void>
   dirty: boolean
   submitting: Map<string, Promise<void>>
@@ -60,19 +69,23 @@ type TaskWatch = {
   cancellationRequested?: boolean
   cancelling?: Promise<void>
 }
+type Synthetic = Parameters<Plugin.Context["session"]["synthetic"]>[0]
+type UpstreamPool = ReturnType<typeof upstreams>
 const terminal = (status: string) => ["completed", "failed", "cancelled"].includes(status)
+const terminalFingerprint = (handle: string) => fingerprint([handle, "terminal"])
 const handleInput = input<{ handle: string }>({ handle: { type: "string", format: "uuid" } })
 const requestMeta = (sessionID: string) => ({ "ai.opencode/sessionID": sessionID })
 const waitTime = (ms?: number) => Math.max(500, Math.min(2_147_483_647, ms ?? 3000))
 
-export default {
+const implementation = {
   id: "mcp-tasks",
-  async setup(ctx) {
+  async setup(ctx: Plugin.Context, capture: (pool: UpstreamPool) => void) {
     const config = S.decodeUnknownSync(S.Struct({ servers: S.optionalKey(servers) }), strict)(ctx.options).servers ?? {}
     const pool = upstreams(ctx, config, TASKS_EXTENSION_ID_V2, {
       capabilities: { elicitation: { form: {}, url: {} } },
       serverPrefix: "tasks/",
     })
+    capture(pool)
     registerProbe(ctx, {
       extension: "mcp-tasks",
       run: ({ live, signal }) =>
@@ -158,7 +171,12 @@ export default {
         try {
           await ctx.storage.set(
             storeKey(task.record.handle),
-            asJson({ ...task.record, answered: [...task.answered], notifiedInput: task.notifiedInput }),
+            asJson({
+              ...task.record,
+              answered: [...task.answered],
+              notified: task.notified,
+              notifiedInput: undefined,
+            }),
           )
         } catch (error) {
           task.dirty = true
@@ -167,6 +185,17 @@ export default {
       })
       task.saving = saved.catch(() => {})
       return saved
+    }
+    async function notify(task: TaskWatch, change: string, notification: Omit<Synthetic, "sessionID" | "id">) {
+      if (change === task.notified) return
+      await ctx.session.synthetic({
+        ...notification,
+        sessionID: task.record.sessionID,
+        id: `msg_${change}`,
+      })
+      // Saving after delivery favors at-least-once notification if the process crashes between them.
+      task.notified = change
+      await save(task)
     }
     const binding = (server: string) => fingerprint(pool.config(server))
     async function check(handle: string, call: PermissionCall) {
@@ -222,7 +251,8 @@ export default {
       return Object.entries(state.inputRequests).filter(([key]) => !answered.has(key))
     }
     function report(state: DetailedTaskV2, record: TaskRecord) {
-      if (state.status === "completed") return visibleResult(state.result)
+      if (state.status === "completed")
+        return state.result.isError ? visibleError(state.result) : visibleResult(state.result)
       if (state.status === "failed") return state.error.message
       if (state.status === "input_required") {
         const requests = pendingRequests(state, record)
@@ -316,12 +346,11 @@ export default {
           if (state.status === "working") continue
           const input = state.status === "input_required"
           if (input && !requests.length) continue
-          const change = fingerprint([record.handle, state.status, input ? Object.fromEntries(requests) : "terminal"])
+          const change = input
+            ? fingerprint([record.handle, state.status, Object.fromEntries(requests)])
+            : terminalFingerprint(record.handle)
           // OpenCode can resume the session even when it deduplicates the message ID.
-          if (input && change === task.notifiedInput) continue
-          await ctx.session.synthetic({
-            sessionID: record.sessionID,
-            id: `msg_${change}`,
+          await notify(task, change, {
             delivery: "queue",
             resume: true,
             description: `MCP task ${state.status}`,
@@ -332,21 +361,21 @@ export default {
             await ctx.storage.remove(storeKey(record.handle))
             return
           }
-          task.notifiedInput = change
-          await save(task)
         } catch (error) {
           if (pool.signal.aborted) return
           // The upstream task no longer exists, typically because its TTL elapsed.
           if (object(error) && error.code === -32602) {
             task.status = "failed"
             await Promise.allSettled(task.submitting.values())
-            await ctx.session.synthetic({
-              sessionID: record.sessionID,
-              id: `msg_${fingerprint([record.handle, "expired"])}`,
-              text: `MCP task ${record.handle} is no longer available.`,
-            })
-            await ctx.storage.remove(storeKey(record.handle))
-            return
+            try {
+              await notify(task, terminalFingerprint(record.handle), {
+                text: `MCP task ${record.handle} is no longer available.`,
+              })
+              await ctx.storage.remove(storeKey(record.handle))
+              return
+            } catch {
+              if (pool.signal.aborted) return
+            }
           }
           delay = Math.max(delay, Math.min(60000, delay * 2))
         }
@@ -357,7 +386,7 @@ export default {
         const task: TaskWatch = {
           record,
           answered: new Set(record.answered),
-          notifiedInput: record.notifiedInput,
+          notified: record.notified ?? record.notifiedInput,
           saving: Promise.resolve(),
           dirty: false,
           submitting: new Map(),
@@ -425,7 +454,10 @@ export default {
           )
           if (result.resultType === "input_required")
             throw new Error("This tool requires input before a task was created.")
-          if (result.resultType !== "task") return { content: visibleResult(result) }
+          if (result.resultType !== "task") {
+            if (result.isError) throw new Error(visibleError(result))
+            return { content: visibleResult(result) }
+          }
           const record = {
             handle: randomUUID(),
             taskId: result.taskId,
@@ -515,6 +547,21 @@ export default {
       )
       await pool.close()
       await settled
+    }
+  },
+}
+
+export default {
+  id: implementation.id,
+  async setup(ctx) {
+    let pool: UpstreamPool | undefined
+    try {
+      return await implementation.setup(ctx, (value) => {
+        pool = value
+      })
+    } catch (error) {
+      await pool?.close()
+      throw error
     }
   },
 } satisfies Plugin.Plugin

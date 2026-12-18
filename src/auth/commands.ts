@@ -3,15 +3,52 @@ import type { Enterprise, Remote } from "../shared/config.ts"
 import { cacheSamlLogin } from "./saml.ts"
 import { forgetIdentity, interactiveIdentity } from "./sso.ts"
 
-const key = Symbol("SSO targets")
+const key = Symbol.for("opencode-mcp-extensions.sso-targets")
+const activeKey = Symbol.for("opencode-mcp-extensions.sso-targets-active")
+const scopedKey = Symbol.for("opencode-mcp-extensions.sso-targets-scoped")
+type Targets = Map<string, Enterprise>
+type CommandsContext = Plugin.Context & {
+  [key]?: Targets
+  [activeKey]?: { entries: { targets: Targets }[] }
+  [scopedKey]?: Targets
+}
 
-export function ssoTargets(ctx: Plugin.Context & { [key]?: Map<string, Enterprise> }) {
-  return (ctx[key] ??= new Map())
+function currentTargets(ctx: Plugin.Context, create: boolean): Targets | undefined {
+  const context = ctx as CommandsContext
+  if (context[scopedKey]) return context[scopedKey]
+  const entries = context[activeKey]?.entries
+  if (entries?.length) return entries[entries.length - 1].targets
+  if (context[key]) return context[key]
+  if (create) return (context[key] = new Map())
+}
+
+export function ssoTargets(ctx: Plugin.Context): Targets {
+  return currentTargets(ctx, false) ?? new Map()
+}
+
+export function scopeSsoTargets(ctx: Plugin.Context, targets: Targets): Plugin.Context {
+  const scoped: CommandsContext = { ...ctx, [scopedKey]: targets }
+  return scoped
+}
+
+export function activateSsoTargets(ctx: Plugin.Context, targets: Targets): () => void {
+  const context = ctx as CommandsContext
+  const active = (context[activeKey] ??= { entries: [] })
+  const entry = { targets }
+  active.entries.push(entry)
+  let activated = true
+  return () => {
+    if (!activated) return
+    activated = false
+    const index = active.entries.indexOf(entry)
+    if (index >= 0) active.entries.splice(index, 1)
+    if (!active.entries.length) delete context[activeKey]
+  }
 }
 
 export function registerSso(ctx: Plugin.Context, target: string, remote: Remote) {
   const auth = remote.auth
-  if (auth?.type === "enterprise-auth" && auth.idpLogin) ssoTargets(ctx).set(target, auth)
+  if (auth?.type === "enterprise-auth" && auth.idpLogin) currentTargets(ctx, true)!.set(target, auth)
 }
 
 export async function registerSsoCommands(ctx: Plugin.Context, targets: Map<string, Enterprise>) {

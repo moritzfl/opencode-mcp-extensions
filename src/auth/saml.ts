@@ -142,9 +142,11 @@ async function acsServer(
   makeSaml: (callbackUrl: URL) => SAML,
   timeoutMs: number,
   clockSkewMs: number,
+  signal?: AbortSignal,
 ): Promise<{ url: URL; saml: SAML; assertion: Promise<string>; close(): Promise<void> }> {
+  signal?.throwIfAborted()
   let settle: ((value: string) => void) | undefined
-  let fail: ((error: Error) => void) | undefined
+  let fail: ((error: unknown) => void) | undefined
   const assertion = new Promise<string>((resolve, reject) => {
     settle = resolve
     fail = reject
@@ -158,6 +160,9 @@ async function acsServer(
     await new Promise<void>((resolve) => server.close(() => resolve()))
     throw error
   }
+  const abort = () => fail?.(signal?.reason)
+  if (signal?.aborted) abort()
+  else signal?.addEventListener("abort", abort, { once: true })
   let validating = false
   server.on("request", async (request, response) => {
     if (request.method !== "POST" || URL.parse(request.url ?? "/", "http://127.0.0.1")?.pathname !== url.pathname) {
@@ -205,6 +210,7 @@ async function acsServer(
     assertion,
     async close() {
       clearTimeout(timer)
+      signal?.removeEventListener("abort", abort)
       server.closeAllConnections()
       await new Promise<void>((resolve) => server.close(() => resolve()))
     },
@@ -256,8 +262,10 @@ export async function samlLogin(config: Enterprise, options: LoginOptions = {}):
       }),
     options.timeoutMs ?? 5 * 60_000,
     clockSkewMs,
+    options.signal,
   )
   try {
+    options.signal?.throwIfAborted()
     const target = new URL(await callback.saml.getAuthorizeUrlAsync(state, {}))
     console.error(`Open this URL to sign in with SAML:\n${target.href}`)
     if (options.onSamlAuthorize) await options.onSamlAuthorize(target, callback.url)

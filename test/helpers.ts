@@ -66,6 +66,13 @@ interface FixtureParams {
   inputResponses: Record<string, { action: string }>
   _meta: Record<string, { extensions: Record<string, unknown> }>
 }
+export class McpError extends Error {
+  readonly code: number
+  constructor(code: number, message: string) {
+    super(message)
+    this.code = code
+  }
+}
 export async function mcp(
   req: IncomingMessage,
   res: ServerResponse,
@@ -80,7 +87,14 @@ export async function mcp(
     res.writeHead(202).end()
     return
   }
-  const result = await handler(method, params)
+  let result: unknown
+  try {
+    result = await handler(method, params)
+  } catch (error) {
+    if (error instanceof McpError)
+      return json(res, { jsonrpc: "2.0", id, error: { code: error.code, message: error.message } })
+    throw error
+  }
   if (result === undefined) return json(res, { jsonrpc: "2.0", id, error: { code: -32601, message: "Unknown method" } })
   json(res, { jsonrpc: "2.0", id, result: { ...complete, ...Object(result) } })
 }
@@ -120,12 +134,26 @@ type Command = { name: string; execute(input: { sessionID: string; prompt: { tex
 type Handler = (input: unknown, context: { signal: AbortSignal }) => Promise<unknown>
 function registry<T extends { name: string }>(map: Map<string, T>) {
   return {
-    transform: async (fn: (editor: { add(value: T): void }) => void) =>
-      fn({
-        add: (v) => {
-          map.set(v.name, v)
+    transform: async (fn: (editor: { add(value: T): void }) => void) => {
+      const added = new Map<string, T>()
+      fn({ add: (value) => added.set(value.name, value) })
+      const previous = new Map<string, T | undefined>()
+      for (const [name, value] of added) {
+        previous.set(name, map.get(name))
+        map.set(name, value)
+      }
+      let disposed = false
+      return {
+        dispose: async () => {
+          if (disposed) return
+          disposed = true
+          for (const [name, value] of [...previous].reverse()) {
+            if (value === undefined) map.delete(name)
+            else map.set(name, value)
+          }
         },
-      }),
+      }
+    },
   }
 }
 export function context(options: unknown, store = new Map<string, Json>()) {
@@ -145,7 +173,31 @@ export function context(options: unknown, store = new Map<string, Json>()) {
     mcp: {
       transform: async (
         fn: (editor: { get(name: string): unknown; set(name: string, config: unknown): void }) => void,
-      ) => fn({ get: (name) => servers.get(name), set: (name, config) => servers.set(name, config) }),
+      ) => {
+        const changed = new Map<string, unknown>()
+        fn({
+          get: (name) => (changed.has(name) ? changed.get(name) : servers.get(name)),
+          set: (name, config) => changed.set(name, config),
+        })
+        const previous = new Map<string, unknown>()
+        for (const [name, config] of changed) {
+          previous.set(name, servers.get(name))
+          servers.set(name, config)
+        }
+        let disposed = false
+        return {
+          dispose: async () => {
+            if (disposed) return
+            disposed = true
+            for (const [name, config] of [...previous].reverse()) {
+              if (config === undefined) servers.delete(name)
+              else servers.set(name, config)
+            }
+          },
+        }
+      },
+      list: async () => ({ data: [...servers.keys()].map((name) => ({ name })) }),
+      reload: async () => {},
     },
     permission: {
       assert: async (req: { action: string }) => {
@@ -154,8 +206,23 @@ export function context(options: unknown, store = new Map<string, Json>()) {
     },
     rpc: {
       register: async (_: unknown, impl: Record<string, Handler>) => {
-        Object.assign(handlers, impl)
-        return { events: { emit: async () => {} } }
+        const previous = new Map<string, Handler | undefined>()
+        for (const [name, handler] of Object.entries(impl)) {
+          previous.set(name, handlers[name])
+          handlers[name] = handler
+        }
+        let disposed = false
+        return {
+          events: { emit: async () => {} },
+          dispose: async () => {
+            if (disposed) return
+            disposed = true
+            for (const [name, handler] of [...previous].reverse()) {
+              if (handler === undefined) delete handlers[name]
+              else handlers[name] = handler
+            }
+          },
+        }
       },
     },
     storage: {
@@ -175,6 +242,9 @@ export function context(options: unknown, store = new Map<string, Json>()) {
   return {
     host,
     tools,
+    commands,
+    servers,
+    handlers,
     messages,
     permissions,
     async load() {

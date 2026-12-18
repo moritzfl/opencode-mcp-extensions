@@ -23,6 +23,21 @@ function claims(token: string) {
   return JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString("utf8")) as Record<string, unknown>
 }
 
+async function assertPromptAbort(promise: Promise<unknown>) {
+  let timer!: NodeJS.Timeout
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("Sign-in did not reject promptly after abort.")), 2000)
+  })
+  try {
+    await assert.rejects(Promise.race([promise, timeout]), (error) => {
+      assert.equal((error as Error).name, "AbortError")
+      return true
+    })
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 test("SSO cache identity covers auth policy but not storage preference", () => {
   const base: Enterprise = {
     type: "enterprise-auth",
@@ -232,6 +247,66 @@ test("interactive OIDC login caches the ID token and refreshes it", async (t) =>
   assert.deepEqual(grants, ["authorization_code", "refresh_token"])
   await writeFile(cacheFile, JSON.stringify({ ...cached, version: 1 }))
   assert.equal((await cachedIdentity(config, { cacheFile })).state, "missing")
+})
+
+test("interactive OIDC browser login aborts while waiting for the callback", async (t) => {
+  const cacheDirectory = await mkdtemp(join(tmpdir(), "opencode-mcp-sso-abort-callback-"))
+  t.after(() => rm(cacheDirectory, { recursive: true, force: true }))
+  let idp = ""
+  let exchanges = 0
+  const server = await http(t, async (req, res) => {
+    if (req.method === "GET" && req.url === "/.well-known/openid-configuration")
+      return json(res, {
+        issuer: idp,
+        authorization_endpoint: `${idp}/authorize`,
+        token_endpoint: `${idp}/token`,
+        jwks_uri: `${idp}/jwks`,
+        response_types_supported: ["code"],
+        subject_types_supported: ["public"],
+        id_token_signing_alg_values_supported: ["none"],
+        code_challenge_methods_supported: ["S256"],
+        token_endpoint_auth_methods_supported: ["none"],
+        scopes_supported: ["openid"],
+      })
+    if (req.method === "POST" && req.url === "/token") {
+      exchanges += 1
+      return json(res, { error: "invalid_grant" }, 400)
+    }
+    json(res, {}, 404)
+  })
+  idp = server
+  const config: Enterprise = {
+    type: "enterprise-auth",
+    issuer: "https://resource.example.com",
+    clientId: "resource-client",
+    secretEnv: "UNUSED_RESOURCE_SECRET",
+    idpTokenEndpoint: `${idp}/token`,
+    idpClientId: "sso-client",
+    idpLogin: { issuer: idp, scope: "openid", cache: "file" },
+  }
+  const controller = new AbortController()
+  t.after(() => controller.abort())
+  const opened = Promise.withResolvers<void>()
+  let callbackUrl: URL | undefined
+  const identity = interactiveIdentity(config, {
+    allowLogin: true,
+    cacheFile: join(cacheDirectory, "identity.json"),
+    timeoutMs: 5000,
+    signal: controller.signal,
+    open: async (url) => {
+      callbackUrl = new URL(url.searchParams.get("redirect_uri")!)
+      opened.resolve()
+    },
+  })
+
+  const login = identity()
+  await opened.promise
+  await delay(10)
+  controller.abort()
+  await assertPromptAbort(login)
+  assert.ok(callbackUrl)
+  await assert.rejects(fetch(callbackUrl))
+  assert.equal(exchanges, 0)
 })
 
 async function seedExpiredCache(config: Enterprise, cacheFile: string) {
@@ -727,6 +802,69 @@ test("interactive OIDC device flow polls the token endpoint", async (t) => {
   assert.ok(await identity())
   assert.equal(opened, `${idp}/verify?code=ABCD-EFGH`)
   assert.equal(polls, 2)
+})
+
+test("interactive OIDC device login aborts during a long polling interval", async (t) => {
+  const cacheDirectory = await mkdtemp(join(tmpdir(), "opencode-mcp-sso-abort-device-"))
+  t.after(() => rm(cacheDirectory, { recursive: true, force: true }))
+  let idp = ""
+  let polls = 0
+  const server = await http(t, async (req, res) => {
+    if (req.method === "GET" && req.url === "/.well-known/openid-configuration")
+      return json(res, {
+        issuer: idp,
+        authorization_endpoint: `${idp}/authorize`,
+        token_endpoint: `${idp}/token`,
+        device_authorization_endpoint: `${idp}/device`,
+        jwks_uri: `${idp}/jwks`,
+        response_types_supported: ["code"],
+        subject_types_supported: ["public"],
+        id_token_signing_alg_values_supported: ["none"],
+        token_endpoint_auth_methods_supported: ["none"],
+        scopes_supported: ["openid"],
+      })
+    if (req.method === "POST" && req.url === "/device")
+      return json(res, {
+        device_code: "device-code",
+        user_code: "ABCD-EFGH",
+        verification_uri: `${idp}/verify`,
+        expires_in: 120,
+        interval: 60,
+      })
+    if (req.method === "POST" && req.url === "/token") {
+      polls += 1
+      return json(res, { error: "authorization_pending" }, 400)
+    }
+    json(res, {}, 404)
+  })
+  idp = server
+  const config: Enterprise = {
+    type: "enterprise-auth",
+    issuer: "https://resource.example.com",
+    clientId: "resource-client",
+    secretEnv: "UNUSED_RESOURCE_SECRET",
+    idpTokenEndpoint: `${idp}/token`,
+    idpClientId: "sso-client",
+    idpLogin: { issuer: idp, scope: "openid", mode: "device", cache: "file" },
+  }
+  const controller = new AbortController()
+  t.after(() => controller.abort())
+  const opened = Promise.withResolvers<void>()
+  const identity = interactiveIdentity(config, {
+    allowLogin: true,
+    cacheFile: join(cacheDirectory, "identity.json"),
+    timeoutMs: 5000,
+    signal: controller.signal,
+    open: async () => opened.resolve(),
+  })
+
+  const login = identity()
+  await opened.promise
+  await delay(10)
+  controller.abort()
+  await assertPromptAbort(login)
+  await delay(25)
+  assert.equal(polls, 0)
 })
 
 test("auth proxy uses a cached interactive SSO identity", async (t) => {

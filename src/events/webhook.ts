@@ -8,7 +8,7 @@ import { object } from "../shared/types.ts"
 import { text } from "../shared/config.ts"
 import { cursor, timestamp, type EventRequest, type EventStream } from "./protocol.ts"
 
-export function validDelivery(headers: IncomingHttpHeaders, body: Buffer, secret: Buffer) {
+export function validDelivery(headers: IncomingHttpHeaders, body: Buffer, secret: Buffer, now = Date.now()) {
   const id = headers["webhook-id"]
   const stamp = headers["webhook-timestamp"]
   if (
@@ -16,7 +16,7 @@ export function validDelivery(headers: IncomingHttpHeaders, body: Buffer, secret
     !/^[A-Za-z0-9_-]+$/.test(id) ||
     typeof stamp !== "string" ||
     !/^\d+$/.test(stamp) ||
-    Math.abs(Date.now() / 1000 - Number(stamp)) > 300 ||
+    Math.abs(now / 1000 - Number(stamp)) > 300 ||
     !headers["x-mcp-subscription-id"]
   )
     return false
@@ -30,14 +30,61 @@ export function validDelivery(headers: IncomingHttpHeaders, body: Buffer, secret
 }
 
 type Deliver = (data: Record<string, unknown>) => void | Promise<void>
+type ReplayEntry = { expiresAt: number; pending?: Promise<void> }
+type ReplayCache = Map<string, ReplayEntry>
 type Route = { id?: string; secret: Buffer; deliver: Deliver }
+
+const replayWindowMs = 300_000
+const maxReplayEntries = 1000
+
+async function deliverOnce(
+  cache: ReplayCache,
+  id: string,
+  expiresAt: number,
+  now: number,
+  deliver: () => void | Promise<void>,
+): Promise<boolean> {
+  for (const [key, entry] of cache) {
+    if (!entry.pending && entry.expiresAt < now) cache.delete(key)
+  }
+  const existing = cache.get(id)
+  if (existing) {
+    existing.expiresAt = Math.max(existing.expiresAt, expiresAt)
+    if (!existing.pending) return true
+    try {
+      await existing.pending
+      return true
+    } catch (error) {
+      if (cache.get(id) === existing) cache.delete(id)
+      throw error
+    }
+  }
+  if (cache.size >= maxReplayEntries) return false
+  const entry: ReplayEntry = { expiresAt }
+  cache.set(id, entry)
+  // Defer invocation until the pending entry is visible to concurrent requests.
+  const pending = Promise.resolve().then(deliver)
+  entry.pending = pending
+  try {
+    await pending
+    entry.pending = undefined
+    return true
+  } catch (error) {
+    if (cache.get(id) === entry) cache.delete(id)
+    throw error
+  }
+}
+
 export async function receiver(
   config: { publicBase: string; port: number },
   hooks: {
     onVerification?: () => void | Promise<void>
+    // Enabled by default; opt out to preserve legacy replay behavior.
+    deduplicate?: boolean
   } = {},
 ) {
   const routes = new Map<string, Route>()
+  const replayCaches = new WeakMap<Route, ReplayCache>()
   const server = createServer({ requestTimeout: 15000 }, async (req, res) => {
     const route = routes.get(req.url ?? "")
     if (!route || req.method !== "POST") {
@@ -56,7 +103,14 @@ export async function receiver(
         chunks.push(chunk)
       }
       const body = Buffer.concat(chunks)
-      if (!validDelivery(req.headers, body, route.secret)) {
+      const now = Date.now()
+      const deliveryId = req.headers["webhook-id"]
+      const deliveryStamp = req.headers["webhook-timestamp"]
+      if (
+        typeof deliveryId !== "string" ||
+        typeof deliveryStamp !== "string" ||
+        !validDelivery(req.headers, body, route.secret, now)
+      ) {
         res.writeHead(401).end()
         return
       }
@@ -81,7 +135,23 @@ export async function receiver(
         res.writeHead(503).end()
         return
       }
-      await route.deliver(data)
+      const replayCache = replayCaches.get(route)
+      if (replayCache) {
+        const delivered = await deliverOnce(
+          replayCache,
+          deliveryId,
+          // Cover five minutes from receipt and the full signature window, including future timestamps.
+          Math.max(now, Number(deliveryStamp) * 1000) + replayWindowMs,
+          now,
+          () => route.deliver(data),
+        )
+        if (!delivered) {
+          res.writeHead(503).end()
+          return
+        }
+      } else {
+        await route.deliver(data)
+      }
       res.writeHead(204).end()
     } catch {
       if (!res.headersSent) res.writeHead(400).end()
@@ -95,6 +165,7 @@ export async function receiver(
     register(deliver: Deliver) {
       const url = new URL(config.publicBase.replace(/\/?$/, "/") + randomUUID())
       const route: Route = { secret: randomBytes(32), deliver }
+      if (hooks.deduplicate !== false) replayCaches.set(route, new Map())
       routes.set(url.pathname, route)
       return { url: url.href, route, close: () => routes.delete(url.pathname) }
     },
@@ -114,19 +185,42 @@ export async function followWebhook(
   const grantSchema = S.toStandardSchemaV1(
     S.Struct({ id: text, cursor, truncated: S.Boolean, refreshBefore: timestamp }),
   )
+  let termination: Promise<void> | undefined
   const registration = listener.register(async (data) => {
-    if (data.type === "gap") return stream.active(S.decodeUnknownSync(cursor)(data.cursor), true)
-    if (data.type === "terminated") {
-      const error = S.decodeUnknownSync(S.Struct({ code: S.Int, message: S.String }))(data.error)
-      await stream.notify("terminated", { error })
-      stream.stop()
+    if (termination) {
+      await termination
       return
     }
+    if (data.type === "terminated") {
+      const error = S.decodeUnknownSync(S.Struct({ code: S.Int, message: S.String }))(data.error)
+      const { promise, resolve, reject } = Promise.withResolvers<void>()
+      termination = promise
+      void (async () => {
+        try {
+          await stream.notify("terminated", { error })
+          stream.stop()
+          resolve()
+        } catch (error) {
+          reject(error)
+        }
+      })()
+      try {
+        await promise
+      } catch (error) {
+        if (termination === promise) termination = undefined
+        throw error
+      }
+      return
+    }
+    if (data.type === "gap") return stream.active(S.decodeUnknownSync(cursor)(data.cursor), true)
     await stream.event(data, S.decodeUnknownSync(cursor)(data.cursor))
   })
+  // A lost response does not prove that the upstream subscribe failed.
+  let subscribeAttempted = false
   try {
     do {
       const before = stream.cursor
+      subscribeAttempted = true
       const grant = await request(
         "events/subscribe",
         {
@@ -151,7 +245,7 @@ export async function followWebhook(
     } while (!stream.signal.aborted)
   } finally {
     registration.close()
-    if (registration.route.id)
+    if (subscribeAttempted)
       await request(
         "events/unsubscribe",
         { delivery: { url: registration.url } },

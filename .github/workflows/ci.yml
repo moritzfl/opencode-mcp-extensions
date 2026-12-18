@@ -32,18 +32,25 @@ jobs:
       - run: bun run typecheck
       - name: Test drift detection
         run: node --experimental-strip-types --test test/drift.test.ts
-      - name: Test the tarball on OpenCode and Chromium
+      - name: Test the packed npm package on OpenCode
         shell: bash
         run: |
           version=$(node -p 'require("./package.json").devDependencies["@opencode/plugin"]')
           cli_dir=$(mktemp -d "$RUNNER_TEMP/opencode-cli.XXXXXXXX")
           trap 'rm -rf -- "$cli_dir"' EXIT
           npm install --prefix "$cli_dir" --no-save --no-audit --no-fund "@opencode/cli@$version"
-          browser=$(command -v google-chrome || command -v chromium)
           TEST_OPENCODE="$cli_dir/node_modules/.bin/opencode" \
             TEST_OPENCODE_VERSION="$version" \
-            TEST_CHROMIUM="$browser" \
             npm pack --dry-run
+
+      - name: Test native Desktop Psychoscript rendering
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes libxkbcommon0 libwayland-client0 libxkbcommon-x11-0 mesa-vulkan-drivers
+          TEST_DESKTOP_SMOKE_SOFTWARE=1 \
+            TEST_OPENCODE_VERSION=$(node -p 'require("./package.json").devDependencies["@opencode/plugin"]') \
+            bun run smoke:desktop
 
   verify-node-floor:
     name: Verify Node.js 22.12 floor
@@ -62,7 +69,8 @@ jobs:
       - name: Run unit and integration tests
         run:
           node --experimental-strip-types --test test/auth-saml.test.ts test/auth-sso.test.ts test/auth.test.ts
-          test/events.test.ts test/extensions.test.ts test/server-cards.test.ts test/tasks.test.ts test/version.test.ts
+          test/events.test.ts test/extensions.test.ts test/headers.test.ts test/server-cards.test.ts
+          test/tasks-gui.test.ts test/tasks-model.test.ts test/tasks.test.ts test/version.test.ts
 
   verify-keychain:
     name: Verify OS keychain (${{ matrix.os }})

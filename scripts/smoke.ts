@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
 import { access, cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { $ } from "bun"
 import { Host } from "@opencode/plugin/host"
 
@@ -18,9 +19,19 @@ try {
   const dist = join(installed, "dist")
   await access(join(installed, "LICENSE"))
   await access(join(dist, "THIRD-PARTY-NOTICES.txt"))
-  const { server, gui } = Host.resolve({ directory: installed, name: packed.name })
+  const { server, gui, guiError } = Host.resolve({ directory: installed, name: packed.name })
   assert.ok(server, "No root server entry in the tarball")
-  assert.ok(gui?.endsWith(".cjs"), "No root Desktop entry in the tarball")
+  assert.ifError(guiError)
+  assert.equal(gui?.format, "psychoscript", "No Psychoscript Desktop entry in the tarball")
+  if (gui?.format !== "psychoscript") throw new Error("Wrong Desktop entrypoint format")
+  const manifestPath = fileURLToPath(gui.manifest)
+  const manifestText = await readFile(manifestPath, "utf8")
+  assert.match(manifestText, /^contract = "1\.21"$/m)
+  assert.match(manifestText, /^entry = "init\.js"$/m)
+  assert.match(manifestText, /^capabilities = \["server-write"\]$/m)
+  await access(join(dirname(manifestPath), "init.js"))
+  await access(join(dirname(manifestPath), "locales", "en.json"))
+  await access(join(dirname(manifestPath), "locales", "de.json"))
   const module = (await Host.load(server)) as { default?: { id: string; setup: unknown } }
   assert.equal(module.default?.id, packed.name)
   assert.equal(typeof module.default?.setup, "function")
@@ -46,11 +57,11 @@ try {
     env.TEST_PLUGIN_UPDATE_VERSION = version
   }
 
-  // Avoid competing with headless Chromium and multiple sidecars on small runners.
-  await $`node --experimental-strip-types --test --test-concurrency=1 test/auth-saml.test.ts test/auth-sso.test.ts test/auth.test.ts test/events.test.ts test/extensions.test.ts test/keychain.test.ts test/opencode.test.ts test/server-cards.test.ts test/tasks-browser.test.ts test/tasks.test.ts test/version.test.ts`.env(
+  // Run sequentially to avoid competing with multiple sidecars on small runners.
+  await $`node --experimental-strip-types --test --test-concurrency=1 test/auth-saml.test.ts test/auth-sso.test.ts test/auth.test.ts test/events.test.ts test/extensions.test.ts test/headers.test.ts test/keychain.test.ts test/opencode.test.ts test/server-cards.test.ts test/tasks-gui.test.ts test/tasks-model.test.ts test/tasks.test.ts test/version.test.ts`.env(
     env,
   )
-  console.log("Smoke passed: server and Desktop entries resolved from the packed npm package.")
+  console.log("Smoke passed: server and Psychoscript Desktop entries resolved from the packed npm package.")
 } finally {
   await rm(scratch, { recursive: true, force: true })
 }

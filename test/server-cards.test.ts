@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { connection, discover, redactCardSecrets } from "../src/server-cards.ts"
+import type { Json } from "../src/shared/types.ts"
 import { context, http, json } from "./helpers.ts"
 
 test("catalog, hosted card, inline card and pinned server selection", async (t) => {
@@ -85,4 +86,83 @@ test("model output redacts secret card inputs without mutating connection data",
   assert.equal(publicCard.remotes![0]!.variables!.token.isSecret, true)
   assert.equal("value" in publicCard.remotes![0]!.variables!.token, false)
   assert.equal("value" in publicCard.remotes![0]!.headers![1]!, false)
+})
+
+test("failed card reloads restore storage and saved selections before a successful retry", async (t) => {
+  const card = {
+    $schema: "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json",
+    name: "org.example/one",
+    version: "1",
+    description: "Example",
+    remotes: [{ type: "streamable-http", url: "https://reports.example.com/mcp" }],
+  }
+  const url = await http(t, (_req, res) => json(res, card))
+  const store = new Map<string, Json>()
+  const ctx = context({ "server-cards": { sources: { test: { type: "card", url: `${url}/card` } } } }, store)
+  t.after(await ctx.load())
+  let reloads = 0
+  const host = ctx.host as any
+  host.mcp.reload = async () => {
+    reloads++
+    if (reloads === 1 || reloads === 4) throw new Error("reload failed")
+  }
+
+  await assert.rejects(ctx.command("mcp-card-connect", "chosen test org.example/one"), /reload failed/)
+  assert.equal(store.size, 0)
+  assert.equal(reloads, 2, "connect did not attempt the rollback reload")
+  await assert.rejects(ctx.command("mcp-card-forget", "chosen"), /No available saved selection/)
+
+  await ctx.command("mcp-card-connect", "chosen test org.example/one")
+  assert.equal(store.size, 1)
+  await assert.rejects(ctx.command("mcp-card-forget", "chosen"), /reload failed/)
+  assert.equal(store.size, 1, "forget did not restore the saved value")
+  assert.equal(reloads, 5, "forget did not attempt the rollback reload")
+
+  await ctx.command("mcp-card-forget", "chosen")
+  assert.equal(store.size, 0)
+  assert.equal(reloads, 6)
+})
+
+test("card rollback surfaces storage errors and keeps saved state consistent", async (t) => {
+  const card = {
+    $schema: "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json",
+    name: "org.example/one",
+    version: "1",
+    description: "Example",
+    remotes: [{ type: "streamable-http", url: "https://reports.example.com/mcp" }],
+  }
+  const url = await http(t, (_req, res) => json(res, card))
+  const store = new Map<string, Json>()
+  const ctx = context({ "server-cards": { sources: { test: { type: "card", url: `${url}/card` } } } }, store)
+  t.after(await ctx.load())
+  const host = ctx.host as any
+  let reloads = 0
+  host.mcp.reload = async () => {
+    reloads++
+    if (reloads === 1) throw new Error("reload failed")
+  }
+  const remove = host.storage.remove
+  let failRemove = true
+  host.storage.remove = async (key: string) => {
+    if (failRemove) {
+      failRemove = false
+      throw new Error("remove failed")
+    }
+    return remove(key)
+  }
+
+  const error = await ctx.command("mcp-card-connect", "chosen test org.example/one").then(
+    () => undefined,
+    (cause) => cause,
+  )
+  assert.ok(error instanceof AggregateError)
+  assert.deepEqual(
+    error.errors.map((cause: Error) => cause.message),
+    ["reload failed", "remove failed"],
+  )
+  assert.equal(store.size, 1, "failed storage rollback was hidden")
+  assert.equal(reloads, 1, "reload ran before storage restoration succeeded")
+
+  await ctx.command("mcp-card-forget", "chosen")
+  assert.equal(store.size, 0)
 })

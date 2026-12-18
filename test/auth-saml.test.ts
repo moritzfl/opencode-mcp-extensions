@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
+import { setTimeout as delay } from "node:timers/promises"
 import { inflateRawSync } from "node:zlib"
 import { Constants, IdentityProvider, ServiceProvider } from "samlify"
 import { exchangeRefreshForJag, exchangeSamlAssertion, samlJwtGrant, samlLogin } from "../src/auth/saml.ts"
@@ -28,6 +29,21 @@ function config(tokenEndpoint: string): Enterprise {
       spEntityId: "https://sp.example.com",
       cache: "file",
     },
+  }
+}
+
+async function assertPromptAbort(promise: Promise<unknown>) {
+  let timer!: NodeJS.Timeout
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("SAML sign-in did not reject promptly after abort.")), 2000)
+  })
+  try {
+    await assert.rejects(Promise.race([promise, timeout]), (error) => {
+      assert.equal((error as Error).name, "AbortError")
+      return true
+    })
+  } finally {
+    clearTimeout(timer)
   }
 }
 
@@ -125,6 +141,39 @@ test("SAML login configuration requires an entry point, SP entity and certificat
     () => decode({ ...base, idpLogin: { ...base.idpLogin, acsUrl: "https://sp.example.com/acs" } }),
     /loopback SAML ACS/,
   )
+})
+
+test("SAML login aborts while waiting for the assertion", async (t) => {
+  let exchanges = 0
+  const endpoint = await http(t, async (req, res) => {
+    exchanges += 1
+    json(res, { error: "invalid_grant" }, 400)
+  })
+  process.env.SAML_CLIENT_SECRET = "test-secret"
+  t.after(() => delete process.env.SAML_CLIENT_SECRET)
+  const certificate = await readFile("test/fixtures/saml-idp-cert.pem", "utf8")
+  const base = config(`${endpoint}/token`)
+  const value: Enterprise = { ...base, idpLogin: { ...base.idpLogin!, certificate } }
+  const controller = new AbortController()
+  t.after(() => controller.abort())
+  const opened = Promise.withResolvers<void>()
+  let acsUrl: URL | undefined
+
+  const login = samlLogin(value, {
+    timeoutMs: 5000,
+    signal: controller.signal,
+    onSamlAuthorize: async (_url, acs) => {
+      acsUrl = acs
+      opened.resolve()
+    },
+  })
+  await opened.promise
+  await delay(10)
+  controller.abort()
+  await assertPromptAbort(login)
+  assert.ok(acsUrl)
+  await assert.rejects(fetch(acsUrl, { method: "POST" }))
+  assert.equal(exchanges, 0)
 })
 
 for (const encrypted of [false, true]) {

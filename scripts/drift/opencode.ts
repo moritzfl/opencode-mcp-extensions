@@ -31,10 +31,11 @@ function flagGroups(text: string, name: string) {
     .sort()
 }
 
-// Watch the full negotiation/transport implementation even when no recognizable
-// literal changes, plus independent evidence elsewhere (e.g. a new Desktop renderer).
+// Watch negotiation/transport and the Desktop plugin contract even when no
+// recognizable literal changes. The 2.6 Psychoscript migration changed the
+// latter without altering any MCP wire method.
 const implementation =
-  /^packages\/(?:core\/src\/(?:mcp\/|(?:tool\/)?plugin\/mcp[-.]|flag\/resolve\.ts$)|schema\/src\/(?:config\/)?mcp[-./])/
+  /^packages\/(?:core\/src\/(?:mcp\/|(?:tool\/)?plugin\/mcp[-.]|flag\/resolve\.ts$)|schema\/src\/(?:config\/)?mcp[-./]|plugin\/src\/host\.ts$|desktop\/(?:Cargo\.(?:toml|lock)$|apps\/desktop\/src\/plugin_host\/|crates\/(?:opencode-plugin-spec|opencode-plugin-runtime)\/))/
 const markers = [
   "io[.]modelcontextprotocol/[[:alnum:]_.-]+",
   "@modelcontextprotocol/([[:alnum:]_-]+/ext/|ext-)[[:alnum:]_./-]+",

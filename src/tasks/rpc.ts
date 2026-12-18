@@ -1,21 +1,4 @@
-import type { Context } from "@opencode/plugin/gui"
-
-export const FORM_SOURCE = "mcp-tasks"
-type SessionFormCreateInput = Parameters<Context["client"]["session"]["form"]["create"]>[0]
-export type TaskForm = Omit<SessionFormCreateInput, "sessionID" | "id"> & { id: string }
-export type PendingForms = {
-  forms: { handle: string; form: TaskForm }[]
-  checking: string[]
-}
-export type TaskSummary = {
-  handle: string
-  server: string
-  tool: string
-  status: string
-  statusMessage?: string
-  forms: number
-  cancellationRequested?: boolean
-}
+export { FORM_SOURCE, type PendingForms, type TaskForm, type TaskSummary } from "./shared.ts"
 
 const string = { type: "string" } as const
 const object = { type: "object" } as const

@@ -1,9 +1,10 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import type { Json } from "../src/shared/types.ts"
+import tasks from "../src/tasks.ts"
 import { questionAnswer, questionForm, requestCode } from "../src/tasks/choices.ts"
 import type { PendingForms, TaskForm, TaskSummary } from "../src/tasks/rpc.ts"
-import { context, discovery, http, mcp, prefix, until } from "./helpers.ts"
+import { context, discovery, http, McpError, mcp, prefix, until } from "./helpers.ts"
 
 const labels = { yes: "Yes", no: "No" }
 
@@ -129,6 +130,16 @@ test("durable task: detach, restore, human input, completion and session isolati
   await stopSecond()
   assert.equal(second.messages.length, 1)
 
+  // Exercise restoration of records written before notification fingerprints were generalized.
+  for (const [key, value] of store) {
+    const record = value as Record<string, Json>
+    const notified = record.notified
+    assert.ok(typeof notified === "string")
+    const legacy: Record<string, Json> = { ...record, notifiedInput: notified }
+    delete legacy.notified
+    store.set(key, legacy)
+  }
+
   const restored = context(options, store)
   t.after(await restored.load())
   const after = polls()
@@ -146,6 +157,338 @@ test("durable task: detach, restore, human input, completion and session isolati
   await until(() => restored.messages.some((m) => m.text.includes("Report completed")))
   assert.equal(store.size, 0)
   assert.equal(methods.filter((x) => x === "tools/call").length, 1)
+})
+
+test("immediate Tasks tool errors reject with empty and nonempty content", async (t) => {
+  const url = await http(t, (req, res) =>
+    mcp(req, res, (method, params) => {
+      if (method === "server/discover") return discovery({ [prefix + "tasks"]: {} })
+      if (method === "tools/list") return { tools: [{ name: "report", inputSchema: { type: "object" } }] }
+      if (method === "tools/call") {
+        const text = params.arguments.text
+        return {
+          isError: true,
+          content: typeof text === "string" ? [{ type: "text", text }] : [],
+        }
+      }
+    }),
+  )
+  const ctx = context({ tasks: { servers: { review: { url } } } })
+  t.after(await ctx.load())
+  const start = (text?: string) =>
+    ctx.run("mcp_task_start", {
+      server: "review",
+      tool: "report",
+      arguments: text === undefined ? {} : { text },
+    })
+
+  await assert.rejects(start(), (error: unknown) => {
+    assert.ok(error instanceof Error)
+    assert.equal(error.message, "MCP tool failed.")
+    return true
+  })
+  await assert.rejects(start("remote exploded"), (error: unknown) => {
+    assert.ok(error instanceof Error)
+    assert.equal(error.message, "MCP tool failed.\nremote exploded")
+    return true
+  })
+})
+
+test("completed Tasks tool errors are formatted and still cleaned up", async (t) => {
+  const timestamp = new Date().toISOString()
+  const base = {
+    taskId: "remote-error",
+    createdAt: timestamp,
+    lastUpdatedAt: timestamp,
+    ttlMs: 60000,
+    pollIntervalMs: 500,
+  }
+  const url = await http(t, (req, res) =>
+    mcp(req, res, (method) => {
+      if (method === "server/discover") return discovery({ [prefix + "tasks"]: {} })
+      if (method === "tools/list") return { tools: [{ name: "report", inputSchema: { type: "object" } }] }
+      if (method === "tools/call") return { ...base, resultType: "task", status: "working" }
+      if (method === "tasks/get")
+        return {
+          ...base,
+          status: "completed",
+          result: { isError: true, content: [{ type: "text", text: "remote exploded" }] },
+        }
+    }),
+  )
+  const store = new Map<string, Json>()
+  const ctx = context({ tasks: { servers: { review: { url } } } }, store)
+  t.after(await ctx.load())
+  await ctx.run("mcp_task_start", { server: "review", tool: "report", arguments: {} })
+
+  await until(() => ctx.messages.length === 1)
+  assert.ok(ctx.messages[0].text.endsWith(": completed\nMCP tool failed.\nremote exploded"))
+  await until(() => store.size === 0)
+  assert.equal(ctx.messages.length, 1)
+})
+
+test("Tasks setup closes its pool on synchronous failure and retry works", async (t) => {
+  let requests = 0
+  const report = { name: "report", inputSchema: { type: "object" } }
+  const url = await http(t, (req, res) => {
+    requests++
+    return mcp(req, res, (method) => {
+      if (method === "server/discover") return discovery({ [prefix + "tasks"]: {} })
+      if (method === "tools/list") return { tools: [report] }
+    })
+  })
+  const ctx = context({ servers: { review: { url } } })
+  const host = ctx.host as any
+  const transform = host.command.transform
+  host.command.transform = () => {
+    throw new Error("synchronous command registration failure")
+  }
+
+  await assert.rejects(tasks.setup(host), /synchronous command registration failure/)
+  assert.equal(requests, 0)
+  await assert.rejects(ctx.run("mcp_task_tools", { server: "review" }))
+  assert.equal(requests, 0, "failed setup left its upstream pool usable")
+
+  host.command.transform = transform
+  const stop = await tasks.setup(host)
+  t.after(stop)
+  assert.deepEqual(JSON.parse(await ctx.run("mcp_task_tools", { server: "review" })), [report])
+  assert.ok(requests > 0)
+})
+
+test("terminal notification is not repeated after one save/remove failure and restart", async (t) => {
+  const methods: string[] = []
+  const timestamp = new Date().toISOString()
+  const base = {
+    taskId: "remote-retry",
+    createdAt: timestamp,
+    lastUpdatedAt: timestamp,
+    ttlMs: 60000,
+    pollIntervalMs: 500,
+  }
+  const url = await http(t, (req, res) =>
+    mcp(req, res, (method) => {
+      methods.push(method)
+      if (method === "server/discover") return discovery({ [prefix + "tasks"]: {} })
+      if (method === "tools/list") return { tools: [{ name: "report", inputSchema: { type: "object" } }] }
+      if (method === "tools/call") return { ...base, resultType: "task", status: "working" }
+      if (method === "tasks/get")
+        return { ...base, status: "completed", result: { content: [{ type: "text", text: "done" }] } }
+    }),
+  )
+  const store = new Map<string, Json>()
+  const options = { tasks: { servers: { review: { url } } } }
+  const first = context(options, store)
+  const stop = await first.load()
+  let running = true
+  t.after(async () => {
+    if (running) await stop()
+  })
+  await first.run("mcp_task_start", { server: "review", tool: "report", arguments: {} })
+
+  const set = first.host.storage.set.bind(first.host.storage)
+  const remove = first.host.storage.remove.bind(first.host.storage)
+  let failSave = true
+  let failRemove = true
+  let removals = 0
+  Object.assign(first.host.storage, {
+    set: async (key: string, value: Json) => {
+      if (failSave) {
+        failSave = false
+        throw new Error("injected save failure")
+      }
+      return set(key, value)
+    },
+    remove: async (key: string) => {
+      removals++
+      if (failRemove) {
+        failRemove = false
+        throw new Error("injected remove failure")
+      }
+      return remove(key)
+    },
+  })
+
+  await until(() => removals === 1)
+  assert.equal(first.messages.length, 1)
+  assert.equal(failSave, false)
+  assert.equal(failRemove, false)
+  assert.equal(store.size, 1)
+  const persisted = [...store.values()][0] as Record<string, Json>
+  assert.equal(typeof persisted.notified, "string")
+  await stop()
+  running = false
+
+  const restored = context(options, store)
+  t.after(await restored.load())
+  await until(() => store.size === 0)
+  assert.ok(methods.filter((method) => method === "tasks/get").length >= 3)
+  assert.deepEqual(restored.messages, [])
+  assert.equal([...first.messages, ...restored.messages].length, 1)
+})
+
+test("terminal delivery stays at-least-once when restart precedes marker persistence", async (t) => {
+  const timestamp = new Date().toISOString()
+  const base = {
+    taskId: "crash-window",
+    createdAt: timestamp,
+    lastUpdatedAt: timestamp,
+    ttlMs: 60000,
+    pollIntervalMs: 500,
+  }
+  const url = await http(t, (req, res) =>
+    mcp(req, res, (method) => {
+      if (method === "server/discover") return discovery({ [prefix + "tasks"]: {} })
+      if (method === "tools/list") return { tools: [{ name: "report", inputSchema: { type: "object" } }] }
+      if (method === "tools/call") return { ...base, resultType: "task", status: "working" }
+      if (method === "tasks/get")
+        return { ...base, status: "completed", result: { content: [{ type: "text", text: "done" }] } }
+    }),
+  )
+  const store = new Map<string, Json>()
+  const options = { tasks: { servers: { review: { url } } } }
+  const first = context(options, store)
+  const stop = await first.load()
+  let running = true
+  t.after(async () => {
+    if (running) await stop()
+  })
+  await first.run("mcp_task_start", { server: "review", tool: "report", arguments: {} })
+  let saves = 0
+  Object.assign(first.host.storage, {
+    set: async () => {
+      saves++
+      throw new Error("injected save failure before marker persistence")
+    },
+  })
+
+  await until(() => saves === 1 && first.messages.length === 1)
+  await stop()
+  running = false
+  assert.equal(store.size, 1)
+  const persisted = [...store.values()][0] as Record<string, Json>
+  assert.equal(persisted.notified, undefined)
+
+  const restored = context(options, store)
+  t.after(await restored.load())
+  await until(() => store.size === 0)
+  assert.equal(restored.messages.length, 1)
+  assert.equal([...first.messages, ...restored.messages].length, 2)
+})
+
+test("completed terminal notification dedupes a later expiry", async (t) => {
+  let polls = 0
+  const timestamp = new Date().toISOString()
+  const base = {
+    taskId: "completed-then-expired",
+    createdAt: timestamp,
+    lastUpdatedAt: timestamp,
+    ttlMs: 60000,
+    pollIntervalMs: 500,
+  }
+  const url = await http(t, (req, res) =>
+    mcp(req, res, (method) => {
+      if (method === "server/discover") return discovery({ [prefix + "tasks"]: {} })
+      if (method === "tools/list") return { tools: [{ name: "report", inputSchema: { type: "object" } }] }
+      if (method === "tools/call") return { ...base, resultType: "task", status: "working" }
+      if (method === "tasks/get") {
+        polls++
+        if (polls === 1) return { ...base, status: "completed", result: { content: [{ type: "text", text: "done" }] } }
+        throw new McpError(-32602, "Task expired")
+      }
+    }),
+  )
+  const store = new Map<string, Json>()
+  const ctx = context({ tasks: { servers: { review: { url } } } }, store)
+  t.after(await ctx.load())
+  await ctx.run("mcp_task_start", { server: "review", tool: "report", arguments: {} })
+  const remove = ctx.host.storage.remove.bind(ctx.host.storage)
+  let removals = 0
+  Object.assign(ctx.host.storage, {
+    remove: async (key: string) => {
+      removals++
+      if (removals === 1) throw new Error("injected remove failure")
+      return remove(key)
+    },
+  })
+
+  await until(() => removals >= 2 && store.size === 0)
+  assert.ok(polls >= 2)
+  assert.equal(ctx.messages.length, 1)
+  assert.match(ctx.messages[0].text, /: completed\ndone/)
+})
+
+test("expiry notification survives save/remove failure and restart without resending", async (t) => {
+  let polls = 0
+  const timestamp = new Date().toISOString()
+  const base = {
+    taskId: "expiry-retry",
+    createdAt: timestamp,
+    lastUpdatedAt: timestamp,
+    ttlMs: 60000,
+    pollIntervalMs: 500,
+  }
+  const url = await http(t, (req, res) =>
+    mcp(req, res, (method) => {
+      if (method === "server/discover") return discovery({ [prefix + "tasks"]: {} })
+      if (method === "tools/list") return { tools: [{ name: "report", inputSchema: { type: "object" } }] }
+      if (method === "tools/call") return { ...base, resultType: "task", status: "working" }
+      if (method === "tasks/get") {
+        polls++
+        throw new McpError(-32602, "Task expired")
+      }
+    }),
+  )
+  const store = new Map<string, Json>()
+  const options = { tasks: { servers: { review: { url } } } }
+  const first = context(options, store)
+  const stop = await first.load()
+  let running = true
+  t.after(async () => {
+    if (running) await stop()
+  })
+  await first.run("mcp_task_start", { server: "review", tool: "report", arguments: {} })
+
+  const set = first.host.storage.set.bind(first.host.storage)
+  const remove = first.host.storage.remove.bind(first.host.storage)
+  let failSave = true
+  let failRemove = true
+  let removals = 0
+  Object.assign(first.host.storage, {
+    set: async (key: string, value: Json) => {
+      if (failSave) {
+        failSave = false
+        throw new Error("injected save failure")
+      }
+      return set(key, value)
+    },
+    remove: async (key: string) => {
+      removals++
+      if (failRemove) {
+        failRemove = false
+        throw new Error("injected remove failure")
+      }
+      return remove(key)
+    },
+  })
+
+  await until(() => removals === 1)
+  assert.equal(first.messages.length, 1)
+  assert.match(first.messages[0].text, /is no longer available/)
+  assert.equal(failSave, false)
+  assert.equal(failRemove, false)
+  assert.equal(store.size, 1)
+  const persisted = [...store.values()][0] as Record<string, Json>
+  assert.equal(typeof persisted.notified, "string")
+  await stop()
+  running = false
+
+  const restored = context(options, store)
+  t.after(await restored.load())
+  await until(() => store.size === 0)
+  assert.ok(polls >= 3)
+  assert.deepEqual(restored.messages, [])
+  assert.equal([...first.messages, ...restored.messages].length, 1)
 })
 
 test("native task forms preserve server labels, scope replies to the session, and send each answer once", async (t) => {

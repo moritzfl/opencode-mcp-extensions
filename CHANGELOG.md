@@ -7,8 +7,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-17
+
+### Changed
+
+- Replace the legacy Solid Desktop bundle with a native Psychoscript plugin for OpenCode 2.6.3 and newer. The package
+  now exports `dist/gui/plugin.toml` (contract 1.21) and CommonJS under `dist/gui`; the Tasks panel keeps task listing,
+  question focus, native answers, and cooperative cancellation while adding server/workspace routing, stale-form
+  ownership checks, offline handling, and bounded retries.
+
 ### Fixed
 
+- Preserve MCP tool error results instead of reporting success, and prevent duplicate terminal Task notifications after
+  storage failures or restarts.
+- Cancel interactive auth waits on abort, clean up lost webhook subscriptions, prevent duplicate termination and
+  replayed deliveries, and make fatal setup cleanup and subsequent retries reliable.
+- Restore Server Card selections after failed reloads and reject unsafe header-schema references and traversal.
 - Omit secret-marked Server Card input values from model-visible discovery output without changing connection setup.
 - Scope SSO cache identity to the complete authentication policy and allow explicit reauthentication when a refreshed
   identity is unusable.
@@ -74,7 +88,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Render interactive MCP Apps inside Desktop conversations.
 - Use poll-only and webhook-only MCP Events in OpenCode's native event automations.
 
-[Unreleased]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.2.0...v0.2.1
