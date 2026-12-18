@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-18
+
 ### Fixed
 
 - Show one MCP Tasks launcher in Desktop's panel menu by removing the redundant legacy menu contribution.
@@ -92,7 +94,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Render interactive MCP Apps inside Desktop conversations.
 - Use poll-only and webhook-only MCP Events in OpenCode's native event automations.
 
-[Unreleased]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.2.1...v0.3.0

@@ -1,6 +1,6 @@
 {
   "name": "opencode-mcp-extensions",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "MCP Server Cards, machine and enterprise auth, Tasks, and Events adapters for OpenCode 2.6+",
   "type": "module",
   "exports": {
