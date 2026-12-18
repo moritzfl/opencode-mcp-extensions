@@ -1,7 +1,7 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
-  "enabledManagers": ["bun", "github-actions"],
+  "enabledManagers": ["bun", "bun-version", "github-actions"],
   "automerge": false,
   "major": {
     "dependencyDashboardApproval": true
@@ -30,7 +30,7 @@
       "enabled": false
     },
     {
-      "matchManagers": ["bun"],
+      "matchManagers": ["bun", "bun-version"],
       "matchPackageNames": ["bun", "@types/bun"],
       "groupName": "Bun runtime and types"
     },
