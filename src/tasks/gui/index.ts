@@ -106,19 +106,6 @@ export = plugin.defineWindow((ctx) => {
     },
   })
 
-  ctx.AddMenuItem({
-    id: "open",
-    menu: "session.panel",
-    title: "MCP Tasks",
-    icon: "task",
-    keybind: `${ctx.id}.tasks.open`,
-    opened: (sessionID) => Layout.PanelState("tasks", sessionID) !== "closed",
-    run: (sessionID) => {
-      const session = sessionID ? findSession(sessionID) : Sessions.Routed()
-      if (session) openSession(session)
-    },
-  })
-
   function matches(model: TaskModel, event: ServerEvent, sessionID: unknown): boolean {
     return (
       model.sessionID === sessionID &&

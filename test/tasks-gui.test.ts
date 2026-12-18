@@ -125,7 +125,13 @@ test("built Psychoscript panel routes by server/location, renders tasks, focuses
 
   assert.equal(host.contributions.commands[0].id, "tasks.open")
   assert.equal(host.contributions.panels[0].id, "tasks")
-  assert.equal(host.contributions.menus[0].keybind, "opencode-mcp-extensions.tasks.open")
+  const launchers = [
+    ...host.contributions.panels.filter((panel) => panel.launcher !== false),
+    ...host.contributions.menus.filter((item) => item.menu === "session.panel"),
+  ]
+  assert.equal(launchers.length, 1, "Tasks panel must have exactly one launcher")
+  assert.equal(launchers[0].title, "MCP Tasks")
+  assert.equal(launchers[0].description, "Inspect durable MCP tasks and answer their pending questions")
   assert.equal(native.createAttempts, 1)
   const created = native.forms.get("frm_fixture")
   assert.equal(created.metadata.kind, "question")
