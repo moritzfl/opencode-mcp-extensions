@@ -7,6 +7,16 @@
 Five configurable MCP extensions for OpenCode 2.6.3 and newer, including **poll and webhook** delivery for OpenCode's
 native MCP Events support and a native Psychoscript Tasks panel for Desktop.
 
+## What this plugin adds
+
+| Option key           | What it adds                                                                                             |
+| -------------------- | -------------------------------------------------------------------------------------------------------- |
+| `server-cards`       | Fetch Server Cards or AI Catalogs and register explicitly selected Streamable HTTP endpoints.            |
+| `client-credentials` | Remote MCP servers authenticated with the OAuth machine grant, using a client secret or private-key JWT. |
+| `enterprise-auth`    | Use an existing enterprise OIDC or SAML sign-in: identity assertion → ID-JAG → MCP access token.         |
+| `tasks`              | Run remote `2026-07-28` MCP Tasks, answer in Desktop, and recover handles after a restart.               |
+| `events`             | Let native OpenCode event automations consume poll-only and webhook-only event types.                    |
+
 ## Native MCP extensions in OpenCode
 
 As soon as OpenCode ships a complete implementation of an
@@ -18,7 +28,6 @@ implementation. Where native support is partial, the plugin covers only the miss
 | MCP Events      | [2.3.0](https://github.com/anomalyco/opencode/releases/tag/v2.3.0) (2026-11-13)                                    | **Push only**, enabled by default. Poll and webhook delivery require the [Events adapter](#events-poll-and-webhook-delivery). |
 | Skills over MCP | [2.4.2](https://github.com/anomalyco/opencode/blob/v2.4.2/packages/schema/src/config/flag.ts#L27-L28) (2026-11-26) | **Enabled by default.** Loads skills as `<server>:<skill>`; no experimental flag is required.                                 |
 | MCP Apps        | [2.5.0](https://github.com/anomalyco/opencode/releases/tag/v2.5.0) (2026-12-09)                                    | Experimental. Set `experimental.mcp_apps` to `true` for interactive tool views in Desktop.                                    |
-| MCP Tasks       | Not in 2.6.3                                                                                                       | No detached Tasks implementation. This package supplies durable Tasks, native forms, and the Psychoscript Desktop panel.      |
 
 ## Install from npm
 
@@ -36,14 +45,6 @@ OpenCode installs the package and [follows npm updates](https://opencode.ai/docs
 Configured auth helpers and Events relays need Node.js 22.12 or newer on the OpenCode service's `PATH`.
 
 ## Configure the extensions
-
-| Option key           | What it adds                                                                                             |
-| -------------------- | -------------------------------------------------------------------------------------------------------- |
-| `server-cards`       | Fetch Server Cards or AI Catalogs and register explicitly selected Streamable HTTP endpoints.            |
-| `client-credentials` | Remote MCP servers authenticated with the OAuth machine grant, using a client secret or private-key JWT. |
-| `enterprise-auth`    | Use an existing enterprise OIDC or SAML sign-in: identity assertion → ID-JAG → MCP access token.         |
-| `tasks`              | Run remote `2026-07-28` MCP Tasks, answer in Desktop, and recover handles after a restart.               |
-| `events`             | Let native OpenCode event automations consume poll-only and webhook-only event types.                    |
 
 Put each extension's settings under its key in `options`. Omitted extensions use empty settings. Set a key to `false` to
 disable that extension, including its Desktop UI when disabled in the global config.
