@@ -7,6 +7,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- Stop polling completed MCP Tasks that return an empty receipt. Report invalid tool results once and keep private
+  metadata out of the session.
+- Show initial task progress in Desktop, retain the last message until the task changes phase, and remember the server's
+  latest polling interval across restarts.
+
 ## [0.5.1] - 2026-12-18
 
 ### Fixed

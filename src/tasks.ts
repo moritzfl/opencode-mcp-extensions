@@ -56,6 +56,7 @@ const recordSchema = S.Struct({
   answered: S.optionalKey(S.Array(S.String)),
 })
 type TaskRecord = typeof recordSchema.Type
+type TaskProgress = Pick<DetailedTaskV2, "status" | "statusMessage">
 type TaskWatch = {
   record: TaskRecord
   forms?: NonNullable<ReturnType<typeof taskForm>>[]
@@ -251,8 +252,20 @@ const implementation = {
       return Object.entries(state.inputRequests).filter(([key]) => !answered.has(key))
     }
     function report(state: DetailedTaskV2, record: TaskRecord) {
-      if (state.status === "completed")
-        return state.result.isError ? visibleError(state.result) : visibleResult(state.result)
+      if (state.status === "completed") {
+        // A task can finish with just a receipt. The SDK only checks that the
+        // nested result is an object. A bad payload must not restart polling.
+        const { result } = state
+        const receipt =
+          result.content == null && (object(result._meta) || Object.keys(result).every((key) => key === "resultType"))
+        const parsed = CallToolResultV2Schema.safeParse({
+          resultType: "complete",
+          ...result,
+          ...(receipt ? { content: [] } : {}),
+        })
+        if (!parsed.success || parsed.data.resultType !== "complete") return "Invalid MCP task tool result."
+        return parsed.data.isError ? visibleError(parsed.data) : visibleResult(parsed.data)
+      }
       if (state.status === "failed") return state.error.message
       if (state.status === "input_required") {
         const requests = pendingRequests(state, record)
@@ -273,7 +286,10 @@ const implementation = {
           })
           .join("\n\n")
       }
-      return state.statusMessage ?? state.status
+      return progressMessage(state, running.get(record.handle)?.task) ?? state.status
+    }
+    function progressMessage(state: TaskProgress, previous?: TaskWatch) {
+      return state.statusMessage?.trim() || (previous?.status === state.status ? previous.statusMessage : undefined)
     }
     async function respond(record: TaskRecord, key: string, reply: ElicitResultV2, formID?: string) {
       const task = running.get(record.handle)?.task
@@ -321,18 +337,27 @@ const implementation = {
       }
     }
     async function follow(task: TaskWatch) {
-      const { record } = task
-      let delay = waitTime(record.pollIntervalMs)
+      let delay = waitTime(task.record.pollIntervalMs)
       while (!pool.signal.aborted) {
         await sleep(delay, undefined, { signal: pool.signal, ref: false })
+        const { record } = task
         if (record.binding !== binding(record.server)) return
         try {
           if (task.dirty) await save(task)
           const state = await snapshot(record, pool.signal)
           delay = waitTime(state.pollIntervalMs ?? record.pollIntervalMs)
-          if (task.status !== state.status || task.statusMessage !== state.statusMessage) {
+          if (
+            !terminal(state.status) &&
+            state.pollIntervalMs !== undefined &&
+            state.pollIntervalMs !== record.pollIntervalMs
+          ) {
+            task.record = { ...record, pollIntervalMs: state.pollIntervalMs }
+            await save(task)
+          }
+          const statusMessage = progressMessage(state, task)
+          if (task.status !== state.status || task.statusMessage !== statusMessage) {
             task.status = state.status
-            task.statusMessage = state.statusMessage
+            task.statusMessage = statusMessage
             void forms.events.emit("changed", { sessionID: record.sessionID }).catch(() => {})
           }
           const requests = state.status === "input_required" ? pendingRequests(state, record) : []
@@ -381,7 +406,7 @@ const implementation = {
         }
       }
     }
-    function watch(record: TaskRecord, status = "working") {
+    function watch(record: TaskRecord, initial?: TaskProgress) {
       if (!running.has(record.handle)) {
         const task: TaskWatch = {
           record,
@@ -390,7 +415,8 @@ const implementation = {
           saving: Promise.resolve(),
           dirty: false,
           submitting: new Map(),
-          status,
+          status: initial?.status ?? "working",
+          statusMessage: initial && progressMessage(initial),
         }
         const done = follow(task)
           .catch((error) => {
@@ -468,7 +494,7 @@ const implementation = {
             pollIntervalMs: result.pollIntervalMs ?? 3000,
           }
           await ctx.storage.set(storeKey(record.handle), asJson(record))
-          watch(record, result.status)
+          watch(record, result)
           void forms.events.emit("changed", { sessionID: record.sessionID }).catch(() => {})
           return { content: JSON.stringify({ handle: record.handle, status: result.status }) }
         },

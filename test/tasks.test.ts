@@ -159,6 +159,88 @@ test("durable task: detach, restore, human input, completion and session isolati
   assert.equal(methods.filter((x) => x === "tools/call").length, 1)
 })
 
+test("Tasks keep the latest polling interval and progress until the phase changes", async (t) => {
+  const timestamp = new Date().toISOString()
+  const base = { taskId: "progress", createdAt: timestamp, lastUpdatedAt: timestamp, ttlMs: 60000 }
+  let polls = 0
+  let needsInput = false
+  const url = await http(t, (req, res) =>
+    mcp(req, res, (method) => {
+      if (method === "server/discover") return discovery({ [prefix + "tasks"]: {} })
+      if (method === "tools/list") return { tools: [{ name: "report", inputSchema: { type: "object" } }] }
+      if (method === "tools/call")
+        return { ...base, resultType: "task", status: "working", statusMessage: "Queued", pollIntervalMs: 500 }
+      if (method !== "tasks/get") return
+      if (needsInput)
+        return {
+          ...base,
+          status: "input_required",
+          inputRequests: {
+            go: { method: "elicitation/create", params: { message: "Ready?", requestedSchema: { type: "object" } } },
+          },
+        }
+      polls++
+      if (polls === 1) return { ...base, status: "working", statusMessage: "Processing", pollIntervalMs: 600 }
+      return { ...base, status: "working", statusMessage: polls === 2 ? "  " : undefined }
+    }),
+  )
+  const store = new Map<string, Json>()
+  const ctx = context({ tasks: { servers: { review: { url } } } }, store)
+  t.after(await ctx.load())
+  await ctx.run("mcp_task_start", { server: "review", tool: "report", arguments: {} })
+  const current = async () => (await ctx.rpc<{ tasks: TaskSummary[] }>("list", { sessionID: "ses_fixture" })).tasks[0]
+  assert.equal((await current()).statusMessage, "Queued")
+  await until(() => polls >= 4)
+  assert.equal((await current()).statusMessage, "Processing")
+  assert.equal(await ctx.run("mcp_task_status", { handle: (await current()).handle }), "working\nProcessing")
+  assert.equal((Array.from(store.values())[0] as Record<string, Json>).pollIntervalMs, 600)
+  needsInput = true
+  await until(async () => (await current()).status === "input_required")
+  assert.equal((await current()).statusMessage, undefined)
+})
+
+test("completed Tasks settle empty receipts and malformed results once without exposing metadata", async (t) => {
+  const timestamp = new Date().toISOString()
+  const base = { taskId: "receipt", createdAt: timestamp, lastUpdatedAt: timestamp, ttlMs: 60000, pollIntervalMs: 500 }
+  const meta = { "mcp/www_authenticate": "private challenge" }
+  const cases = [
+    [{}, "MCP tool completed."],
+    [{ resultType: "complete" }, "MCP tool completed."],
+    [{ _meta: meta }, "MCP tool completed."],
+    [{ _meta: meta, content: null }, "MCP tool completed."],
+    [{ _meta: meta, isError: true }, "MCP tool failed."],
+    [{ other: true }, "Invalid MCP task tool result."],
+    [{ _meta: meta, content: false }, "Invalid MCP task tool result."],
+    [{ _meta: meta, resultType: "unknown" }, "Invalid MCP task tool result."],
+  ] as const
+  let polls = 0
+  const url = await http(t, (req, res) =>
+    mcp(req, res, (method) => {
+      if (method === "server/discover") return discovery({ [prefix + "tasks"]: {} })
+      if (method === "tools/list") return { tools: [{ name: "report", inputSchema: { type: "object" } }] }
+      if (method === "tools/call") return { ...base, resultType: "task", status: "working" }
+      if (method === "tasks/get") {
+        polls++
+        return { ...base, status: "completed", result: cases[Number(req.url?.slice(1))][0] }
+      }
+    }),
+  )
+  const servers = Object.fromEntries(cases.map((_, i) => [`review${i}`, { url: `${url}/${i}` }]))
+  const store = new Map<string, Json>()
+  const ctx = context({ tasks: { servers } }, store)
+  t.after(await ctx.load())
+  await Promise.all(
+    cases.map((_, i) => ctx.run("mcp_task_start", { server: `review${i}`, tool: "report", arguments: {} })),
+  )
+  await until(() => store.size === 0)
+  assert.equal(polls, cases.length)
+  assert.equal(ctx.messages.length, cases.length)
+  for (const [i, [, expected]] of cases.entries()) {
+    const message = ctx.messages.find((m) => m.text.includes(`on review${i} `))
+    assert.equal(message?.text.split("\n").slice(1).join("\n"), expected)
+  }
+})
+
 test("immediate Tasks tool errors reject with empty and nonempty content", async (t) => {
   const url = await http(t, (req, res) =>
     mcp(req, res, (method, params) => {
