@@ -170,9 +170,16 @@ test("OpenCode watch includes the Desktop plugin contract", async (t) => {
   const hostEntry = f.check(1, "opencode")
   assert.match(hostEntry, /\+ packages\/plugin\/src\/host\.ts/)
 
-  await host.commit({ "packages/desktop/apps/desktop/src/plugin_host/runtime/sources.rs": "// runtime change" })
+  const paths = [
+    "packages/core/src/plugin.ts",
+    "packages/desktop/apps/desktop/src/plugin_host/runtime/sources.rs",
+    "packages/desktop/features/plugin-boot/src/core.rs",
+    "packages/desktop/features/plugin-dormancy/src/dormant/core.rs",
+    "packages/desktop/crates/opencode-runtime/src/machines/plugin_warmth.rs",
+  ]
+  await host.commit(Object.fromEntries(paths.map((path) => [path, "// runtime change"])))
   const runtime = f.check(1, "opencode")
-  assert.match(runtime, /\+ packages\/desktop\/apps\/desktop\/src\/plugin_host\/runtime\/sources\.rs/)
+  for (const path of paths) assert.ok(runtime.includes(`+ ${path}`), runtime)
 
   await host.commit({ "packages/desktop/Cargo.toml": '[package]\nname = "desktop"\n' })
   const toolchain = f.check(1, "opencode")
