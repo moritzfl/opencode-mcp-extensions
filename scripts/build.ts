@@ -36,7 +36,7 @@ const gui = await build({
   entryPoints: { "gui/init": "src/tasks/gui/index.ts" },
   outdir: "dist",
   platform: "browser",
-  target: "es2022",
+  target: "es2021",
   format: "cjs",
   bundle: true,
   external: ["@opencode/plugin", "@opencode/ui"],

@@ -6,6 +6,7 @@ import { join, resolve } from "node:path"
 import { randomBytes, createHash } from "node:crypto"
 import assert from "node:assert/strict"
 import { test, type TestContext } from "node:test"
+import type { PluginGuiOutput } from "@opencode/client"
 import { discovery, distFile, http, json, mcp, prefix, until } from "./helpers.ts"
 import { npmRegistry } from "./fixtures/npm-registry.ts"
 import { authExtensions } from "../src/auth/transport.ts"
@@ -84,7 +85,7 @@ async function service(
   return { api, home, stop, log: () => log.slice(-5000) }
 }
 
-const mcpFlags = (process.env.TEST_MCP_FLAGS ?? "mcp_skills").split(",").filter(Boolean)
+const mcpFlags = (process.env.TEST_MCP_FLAGS ?? "mcp_apps").split(",").filter(Boolean)
 const profiles = {
   default: {},
   experimental: { experimental: { all_flags: true, ...Object.fromEntries(mcpFlags.map((name) => [name, true])) } },
@@ -203,7 +204,6 @@ type PluginInfo = {
   features: { server?: true; gui?: true }
   state: { status: string; error?: string }
 }
-type Bundle = { data: { directory: string; manifest: string; revision: string; options: unknown } }
 function loadSuite(service: Service, version?: string, target = latest) {
   return until(async () => {
     const { data } = await service.api<{ data: PluginInfo[] }>("/api/plugin")
@@ -273,7 +273,7 @@ test(
       assert.deepEqual(plugin.source, { type: "package", target: latest, version: packedVersion })
       assert.deepEqual(registry.downloads, [packedVersion])
     }
-    const gui = async (api: Service["api"]) => (await api<Bundle>(`/api/plugin/gui?id=${suite}`)).data
+    const gui = async (api: Service["api"]) => (await api<PluginGuiOutput>(`/api/plugin/gui?id=${suite}`)).data
     const initial = await gui(idle.api)
     assert.deepEqual(initial.options, {})
     assert.equal(await readFile(initial.manifest, "utf8"), await readFile(distFile("gui/plugin.toml"), "utf8"))
@@ -281,6 +281,17 @@ test(
       await readFile(join(initial.directory, "init.js"), "utf8"),
       await readFile(distFile("gui/init.js"), "utf8"),
     )
+    // Remote Desktop clients fetch the bundle from the server starting in 2.6.6.
+    const { version } = await idle.api<{ version: string }>("/api/info")
+    if (!/^2\.6\.[0-5]$/.test(version)) {
+      const { data } = await idle.api<PluginGuiOutput>(`/api/plugin/gui?id=${suite}&include=files`)
+      assert.equal(data.filesError, undefined)
+      for (const path of ["plugin.toml", "init.js", "locales/en.json", "locales/de.json"]) {
+        const file = data.files?.find((entry) => entry.path === path)
+        assert.ok(file, `Missing remote Desktop file: ${path}`)
+        assert.equal(file.content, await readFile(distFile(`gui/${path}`), "utf8"))
+      }
+    }
     assert.deepEqual((await idle.api<ServerList>("/api/mcp")).data, [])
     assert.deepEqual(requests, [])
     const pending = (api: Service["api"]) => api("/api/rpc/mcp-tasks/pending", { input: { sessionID: "ses_probe" } })
@@ -362,7 +373,7 @@ test(
     const first = await service(t, latestConfig, { registry: registry.url })
     const before = await loadSuite(first, packedVersion)
     assert.deepEqual(before.source, { type: "package", target: latest, version: packedVersion })
-    const { data: oldGui } = await first.api<Bundle>(`/api/plugin/gui?id=${suite}`)
+    const { data: oldGui } = await first.api<PluginGuiOutput>(`/api/plugin/gui?id=${suite}`)
     await first.stop()
 
     registry.promote(updateVersion!)
@@ -383,7 +394,7 @@ test(
       assert.equal(source.version, updateVersion)
       assert.equal(source.outdated, undefined)
       assert.deepEqual(registry.downloads, [packedVersion, packedVersion, updateVersion])
-      const { data: newGui } = await following.api<Bundle>(`/api/plugin/gui?id=${suite}`)
+      const { data: newGui } = await following.api<PluginGuiOutput>(`/api/plugin/gui?id=${suite}`)
       assert.notEqual(newGui.revision, oldGui.revision)
       assert.deepEqual(newGui.options, { tasks: false })
     } finally {

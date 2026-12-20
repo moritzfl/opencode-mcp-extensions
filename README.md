@@ -23,7 +23,7 @@ As soon as OpenCode ships a complete implementation of an
 [MCP extension](https://modelcontextprotocol.io/extensions/overview) out of the box, this plugin drops its own
 implementation. Where native support is partial, the plugin covers only the missing functionality.
 
-| Extension       | First OpenCode release                                                                                             | Native support in OpenCode 2.6.3                                                                                              |
+| Extension       | First OpenCode release                                                                                             | Native support in OpenCode 2.6.6                                                                                              |
 | --------------- | ------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
 | MCP Events      | [2.3.0](https://github.com/anomalyco/opencode/releases/tag/v2.3.0) (2026-11-13)                                    | **Push only**, enabled by default. Poll and webhook delivery require the [Events adapter](#events-poll-and-webhook-delivery). |
 | Skills over MCP | [2.4.2](https://github.com/anomalyco/opencode/blob/v2.4.2/packages/schema/src/config/flag.ts#L27-L28) (2026-11-26) | **Enabled by default.** Loads skills as `<server>:<skill>`; no experimental flag is required.                                 |
@@ -31,8 +31,10 @@ implementation. Where native support is partial, the plugin covers only the miss
 
 ## Install from npm
 
-Add the package to `opencode.jsonc`. Use the **global** config (`~/.config/opencode/opencode.jsonc`) for the Tasks UI in
-OpenCode Desktop.
+Add the package to `opencode.jsonc`. Use the global config (`~/.config/opencode/opencode.jsonc`) for the Tasks panel
+across projects or on Desktop 2.6.3. Desktop 2.6.4 and newer also load the panel from an open local project's config. If
+both configs list the plugin, the global entry takes precedence for the UI. To load the panel from a remote OpenCode
+server, use 2.6.6 or newer on both Desktop and the server.
 
 ```json
 {
@@ -47,7 +49,7 @@ Configured auth helpers and Events relays need Node.js 22.12 or newer on the Ope
 ## Configure the extensions
 
 Put each extension's settings under its key in `options`. Omitted extensions use empty settings. Set a key to `false` to
-disable that extension, including its Desktop UI when disabled in the global config.
+disable that extension. To hide the Tasks panel, set `tasks: false` in the entry Desktop loads.
 
 ```jsonc
 {
