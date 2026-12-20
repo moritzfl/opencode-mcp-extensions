@@ -172,10 +172,14 @@ test("OpenCode watch includes the Desktop plugin contract", async (t) => {
 
   const paths = [
     "packages/core/src/plugin.ts",
+    "packages/core/src/plugin/gui.ts",
+    "packages/core/src/plugin/module.ts",
     "packages/desktop/apps/desktop/src/plugin_host/runtime/sources.rs",
     "packages/desktop/features/plugin-boot/src/core.rs",
     "packages/desktop/features/plugin-dormancy/src/dormant/core.rs",
     "packages/desktop/crates/opencode-runtime/src/machines/plugin_warmth.rs",
+    "packages/desktop/crates/opencode-kit/src/client/mcp/native/dial.rs",
+    "packages/desktop/crates/opencode-kit/src/client/plugins.rs",
   ]
   await host.commit(Object.fromEntries(paths.map((path) => [path, "// runtime change"])))
   const runtime = f.check(1, "opencode")

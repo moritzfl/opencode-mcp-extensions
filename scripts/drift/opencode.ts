@@ -35,10 +35,12 @@ function flagGroups(text: string, name: string) {
 // recognizable literal changes. The 2.6 Psychoscript migration changed the
 // latter without altering any MCP wire method.
 const implementation =
-  /^packages\/(?:core\/src\/(?:mcp\/|(?:tool\/)?plugin\/mcp[-.]|flag\/resolve\.ts$|plugin\.ts$)|schema\/src\/(?:config\/)?mcp[-./]|plugin\/src\/host\.ts$)/
+  /^packages\/(?:core\/src\/(?:mcp\/|(?:tool\/)?plugin\/mcp[-.]|plugin\/(?:gui|module)\.ts$|flag\/resolve\.ts$|plugin\.ts$)|schema\/src\/(?:config\/)?mcp[-./]|plugin\/src\/host\.ts$)/
 // Desktop split plugin startup and dormancy out of plugin_host in 2.6.5.
 const desktop =
   /^packages\/desktop\/(?:Cargo\.(?:toml|lock)$|apps\/desktop\/src\/plugin_host\/|features\/plugin-(?:boot|dormancy)\/|crates\/(?:opencode-plugin-(?:spec|runtime)\/|opencode-runtime\/src\/machines\/plugin_warmth\.rs$))/
+// Desktop MCP transport and remote GUI loading also sit outside plugin_host.
+const desktopClient = /^packages\/desktop\/crates\/opencode-kit\/src\/client\/(?:mcp\/|plugins\.rs$)/
 const markers = [
   "io[.]modelcontextprotocol/[[:alnum:]_.-]+",
   "@modelcontextprotocol/([[:alnum:]_-]+/ext/|ext-)[[:alnum:]_./-]+",
@@ -75,6 +77,7 @@ async function openCodeSource(up: Upstream) {
       item.type === "blob" &&
       (implementation.test(item.path) ||
         desktop.test(item.path) ||
+        desktopClient.test(item.path) ||
         /^patches\/@modelcontextprotocol(%2f|\/)/i.test(item.path))
     )
       observed.files[item.path] = item.sha
