@@ -142,11 +142,11 @@ jobs:
           git show origin/main:scripts/drift-pr.ts > "$RUNNER_TEMP/drift-pr.ts"
           node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" \
             body "$SCOPE" "$RUNNER_TEMP/main-drift-report.txt" "$RUNNER_TEMP/drift-files.txt" "$RUNNER_TEMP/pr-body.md"
-          gh pr view "$pr_number" --json state,headRefName,headRefOid \
-            --jq '[.state, .headRefName, .headRefOid] | @tsv' > "$RUNNER_TEMP/pr-state.txt"
-          IFS=$'\t' read -r pr_state head_ref live_sha < "$RUNNER_TEMP/pr-state.txt"
-          if [[ "$pr_state" != "OPEN" || "$head_ref" != "$BRANCH" || "$live_sha" != "$final_sha" ]]; then
-            echo "PR #$pr_number changed or closed during maintenance; skipping body and audit refresh."
+          gh pr view "$pr_number" --json state,headRefName \
+            --jq '[.state, .headRefName] | @tsv' > "$RUNNER_TEMP/pr-state.txt"
+          IFS=$'\t' read -r pr_state head_ref < "$RUNNER_TEMP/pr-state.txt"
+          if [[ "$pr_state" != "OPEN" || "$head_ref" != "$BRANCH" ]]; then
+            echo "PR #$pr_number changed branches or closed during maintenance; skipping body and audit refresh."
             exit 0
           fi
           gh pr view "$pr_number" --json body --jq .body > "$RUNNER_TEMP/pr-body-previous.md"
