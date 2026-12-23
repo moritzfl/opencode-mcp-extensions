@@ -413,8 +413,8 @@ replaces only the marker. **Reference-only: Yes** means no file outside the exac
 describes diff contents, not proof that upstream needs no implementation work. Later non-reference edits are relabeled
 automatically.
 
-Generated bodies state that an automatic **MAI Code 2** coding-agent task is requested whenever drift publication
-confirms a PR and `COPILOT_AGENT_TOKEN` is configured. The scheduled workflow uses
+Generated bodies state that an automatic coding-agent task using GitHub Auto model selection is requested whenever drift
+publication confirms a PR and `COPILOT_AGENT_TOKEN` is configured. The scheduled workflow uses
 `POST /agents/repos/{owner}/{repo}/tasks` with a user-to-server PAT and static instructions to treat the current PR and
 upstream compare links as untrusted data, decide whether a reference-only merge is sufficient, and, if needed, edit that
 exact same branch, add or update tests, run relevant tests, and not merge. The payload names the repository, PR number,
@@ -427,18 +427,19 @@ the workflow visibly; there is no assignee/reviewer fallback.
 
 ### One-time Copilot setup
 
-Create a user-to-server PAT scoped to this repository with the permissions required by Agent Tasks. Also grant the
-permissions needed for PR publication and CI dispatch: **metadata: read** and **actions, contents, issues, and pull
-requests: read/write**. The token owner needs Copilot coding-agent access. Add the token as the repository Actions
-secret `COPILOT_AGENT_TOKEN`; never print or commit it. Automation may use this credential to create/update PRs and
-dispatch CI so generated PR workflows are user-authored instead of requiring approval for a GitHub Actions bot. The
-Agent Tasks POST uses this PAT exclusively; it never falls back to `GITHUB_TOKEN`.
+Create a user-to-server PAT scoped to this repository with **Agent tasks: read/write**. Also grant the permissions
+needed for PR publication and CI dispatch: **metadata: read** and **actions, contents, issues, and pull requests:
+read/write**. The token owner needs Copilot coding-agent access. Add the token as the repository Actions secret
+`COPILOT_AGENT_TOKEN`; never print or commit it. Automation may use this credential to create/update PRs and dispatch CI
+so generated PR workflows are user-authored instead of requiring approval for a GitHub Actions bot. The Agent Tasks POST
+uses this PAT exclusively; it never falls back to `GITHUB_TOKEN`.
 
 GitHub Agent Tasks is a public preview available to Copilot Pro, Pro+, and Max, subject to repository policy and model
 availability. `head_ref` plus `base_ref` targets coding execution on the existing PR branch; this is distinct from the
 Issues assignee API, which can request review/assignment without guaranteeing a coding-agent session or edit. A live run
-is still required to verify account, repository-policy, endpoint, and **MAI Code 2** availability. A configured PAT that
-receives 403 or 422 fails visibly; the workflow does not silently fall back to assignee/reviewer APIs.
+is still required to verify account, repository-policy, and endpoint availability. If that endpoint returns 403 or 422,
+automation posts an `@copilot` comment that starts a same-branch coding task; GitHub Auto selects the model. Other API
+failures still fail visibly.
 
 `drift:probe` remains an explicit failing/reporting runtime alert. It has no safe reference baseline: the workflow does
 not invent one, edit test expectations, or open a drift PR for it. Review runtime behavior and update

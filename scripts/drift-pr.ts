@@ -22,6 +22,8 @@ export const copilotInstructions =
   "Decide whether a reference-only merge is sufficient. If implementation is required, edit the same PR branch, " +
   "add or update tests, run relevant tests, and do not merge. The classification workflow handles relabeling."
 
+export const copilotCommentInstructions = `${copilotInstructions} Use GitHub's Auto model selection.`
+
 function scope(value: string): Scope {
   if (value !== "spec" && value !== "opencode") throw new Error(`Unknown drift scope: ${value}`)
   return value
@@ -159,7 +161,7 @@ ${fence}
 
 ### Copilot Agent Task
 
-An automated **MAI Code 2** task is requested for branch ${inlineCode(branch)} when enabled. See the [drift automation docs](../blob/main/README.md#one-time-copilot-setup).
+Automation requests a Copilot Agent Task for branch ${inlineCode(branch)} using GitHub Auto model selection. If GitHub rejects that preview endpoint with 403/422, it automatically posts an @copilot task for the same branch; GitHub Auto remains in use. No manual step is required. See the [drift automation docs](../blob/main/README.md#one-time-copilot-setup).
 `
 }
 
@@ -192,18 +194,28 @@ export function preserveTaskMarker(body: string, previousBody: string) {
   return existing.length === 1 ? recordTask(body, existing[0][1]) : body
 }
 
-export function taskPayload(repository: string, prNumber: number, headRef: string) {
+function assertTaskTarget(repository: string, prNumber: number, headRef: string) {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) {
     throw new Error("Expected target repository in owner/repo format.")
   }
   if (!Number.isSafeInteger(prNumber) || prNumber < 1) throw new Error("Expected a positive PR number.")
   if (!/^[A-Za-z0-9][A-Za-z0-9_./-]*$/.test(headRef)) throw new Error("Expected a valid head ref.")
+}
+
+export function taskPayload(repository: string, prNumber: number, headRef: string) {
+  assertTaskTarget(repository, prNumber, headRef)
   return {
     prompt: `${copilotInstructions} Repository: ${repository}. Pull request: #${prNumber}. Work on head branch ${headRef}.`,
-    model: "mai-code-2",
     base_ref: "main",
     head_ref: headRef,
     create_pull_request: false,
+  }
+}
+
+export function taskCommentPayload(repository: string, prNumber: number, headRef: string) {
+  assertTaskTarget(repository, prNumber, headRef)
+  return {
+    body: `@copilot ${copilotCommentInstructions} Repository: ${repository}. Pull request: #${prNumber}. Work on head branch ${headRef}.`,
   }
 }
 
@@ -249,13 +261,22 @@ async function main(args: string[]) {
     await writeFile(outputFile, JSON.stringify(taskPayload(repository, Number(prValue), headRef), null, 2) + "\n")
     return
   }
+  if (command === "task-comment-payload" && rest.length === 4) {
+    const [repository, prValue, headRef, outputFile] = rest
+    await writeFile(
+      outputFile,
+      JSON.stringify(taskCommentPayload(repository, Number(prValue), headRef), null, 2) + "\n",
+    )
+    return
+  }
   throw new Error(
     "Usage: node --experimental-strip-types scripts/drift-pr.ts body <spec|opencode> <report> <files> <output>\n" +
       "       node --experimental-strip-types scripts/drift-pr.ts classify <spec|opencode> <files> <body>\n" +
       "       node --experimental-strip-types scripts/drift-pr.ts task-status <head-sha> <body>\n" +
       "       node --experimental-strip-types scripts/drift-pr.ts task-marker <head-sha> <body>\n" +
       "       node --experimental-strip-types scripts/drift-pr.ts preserve-task <body> <previous-body>\n" +
-      "       node --experimental-strip-types scripts/drift-pr.ts task-payload <owner/repo> <pr-number> <head-ref> <output>",
+      "       node --experimental-strip-types scripts/drift-pr.ts task-payload <owner/repo> <pr-number> <head-ref> <output>\n" +
+      "       node --experimental-strip-types scripts/drift-pr.ts task-comment-payload <owner/repo> <pr-number> <head-ref> <output>",
   )
 }
 

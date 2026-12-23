@@ -266,21 +266,40 @@ jobs:
           fi
           node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" \
             task-payload "$REPOSITORY" "$PR_NUMBER" "$BRANCH" "$RUNNER_TEMP/copilot-task.json"
-          # Agent Tasks requires a user-to-server PAT; never substitute GITHUB_TOKEN or fall back to assignee APIs.
-          if ! GH_TOKEN="$COPILOT_AGENT_TOKEN" gh api --method POST \
+          # Agent Tasks requires a user-to-server PAT. Only a 403/422 triggers the automatic @copilot comment fallback.
+          set +e
+          GH_TOKEN="$COPILOT_AGENT_TOKEN" gh api --method POST \
             "/agents/repos/$REPOSITORY/tasks" \
-            --input "$RUNNER_TEMP/copilot-task.json" > "$RUNNER_TEMP/copilot-task-response.json"; then
-            echo "::error::GitHub Agent Tasks request failed for PR #$PR_NUMBER at $head_sha. Confirm public-preview access, plan/policy, token permissions, and API availability."
-            exit 1
+            --input "$RUNNER_TEMP/copilot-task.json" \
+            > "$RUNNER_TEMP/copilot-task-response.json" 2> "$RUNNER_TEMP/copilot-task-error.txt"
+          task_status=$?
+          set -e
+          if [ "$task_status" -ne 0 ]; then
+            if ! grep -Eq 'HTTP (403|422)([^0-9]|$)' "$RUNNER_TEMP/copilot-task-error.txt"; then
+              cat "$RUNNER_TEMP/copilot-task-error.txt" >&2
+              echo "::error::GitHub Agent Tasks request failed with an unexpected error for PR #$PR_NUMBER at $head_sha."
+              exit 1
+            fi
+            node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" \
+              task-comment-payload "$REPOSITORY" "$PR_NUMBER" "$BRANCH" "$RUNNER_TEMP/copilot-task-comment.json"
+            if ! GH_TOKEN="$COPILOT_AGENT_TOKEN" gh api --method POST \
+              "/repos/$REPOSITORY/issues/$PR_NUMBER/comments" \
+              --input "$RUNNER_TEMP/copilot-task-comment.json" \
+              > "$RUNNER_TEMP/copilot-task-comment-response.json"; then
+              echo "::error::Agent Tasks returned 403/422, and the @copilot fallback comment failed for PR #$PR_NUMBER."
+              exit 1
+            fi
+            echo "::notice::Agent Tasks returned 403/422; requested same-branch @copilot fallback for PR #$PR_NUMBER using the account default/Auto model."
+          else
+            echo "::notice::Requested Copilot Agent Task for PR #$PR_NUMBER at $head_sha using GitHub Auto model selection."
           fi
-          # Record the marker only after GitHub accepts the Agent Task request.
+          # Record the marker only after the primary task or fallback comment succeeds.
           GH_TOKEN="$GITHUB_TOKEN" gh pr view "$PR_NUMBER" --repo "$REPOSITORY" --json body \
             --jq '.body' > "$RUNNER_TEMP/pr-body-after-task.md"
           node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" \
             task-marker "$head_sha" "$RUNNER_TEMP/pr-body-after-task.md"
           GH_TOKEN="$GITHUB_TOKEN" gh pr edit "$PR_NUMBER" --repo "$REPOSITORY" \
             --body-file "$RUNNER_TEMP/pr-body-after-task.md"
-          echo "::notice::Requested Copilot MAI Code 2 Agent Task for PR #$PR_NUMBER at $head_sha."
       - name: Report publication skip
         if: ${{ !cancelled() && (steps.baseline.outputs.skipped == 'true' || steps.publish.outputs.skipped == 'true') }}
         shell: bash
