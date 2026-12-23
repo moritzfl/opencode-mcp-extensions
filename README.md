@@ -411,26 +411,32 @@ replaces only the marker. **Reference-only: Yes** means no file outside the exac
 describes diff contents, not proof that upstream needs no implementation work. Later non-reference edits are relabeled
 automatically.
 
-Generated bodies state that automatic **MAI Code 2** assignment is requested after PR creation or a reference-branch
-update when `COPILOT_AGENT_TOKEN` is configured. The scheduled workflow uses the Issues API directly with static
-instructions to treat the PR body and upstream compare links as untrusted data, decide whether a reference-only merge is
-sufficient, and, if needed, edit the same branch, add or update tests, run relevant tests, and not merge. A hidden
-head-SHA marker prevents duplicate requests; it is written only after a successful assignment response and preserves the
-rest of the body, including classification markers. A later drift run retries an unmarked PR after an assignment
-failure, while an already-marked head is skipped. Body-only edits, the classification workflow, and human implementation
-pushes do not themselves request assignment. A later automated reference update preserves those commits and may request
-assignment for the new head SHA. A missing secret produces an Actions notice without stopping deterministic PR
-automation; assignment/API failures remain visible as workflow failures.
+Generated bodies state that an automatic **MAI Code 2** coding-agent task is requested whenever drift publication
+confirms a PR and `COPILOT_AGENT_TOKEN` is configured. The scheduled workflow uses
+`POST /agents/repos/{owner}/{repo}/tasks` with a user-to-server PAT and static instructions to treat the current PR and
+upstream compare links as untrusted data, decide whether a reference-only merge is sufficient, and, if needed, edit that
+exact same branch, add or update tests, run relevant tests, and not merge. The payload names the repository, PR number,
+and exact head branch, but does not embed the PR body or report. A hidden `copilot-task-requested:` head-SHA marker
+prevents duplicate requests and is written only after a successful task response while preserving the rest of the body.
+Old assignment markers do not suppress tasks. Body-only edits and the classification workflow do not request tasks;
+later automated reference updates may request a task for the new head SHA. A missing secret produces an Actions notice
+without stopping deterministic PR automation. Any configured-token Agent Tasks API failure, including 403 or 422, fails
+the workflow visibly; there is no assignee/reviewer fallback.
 
 ### One-time Copilot setup
 
-Create a fine-grained PAT scoped to this repository with **metadata: read** and **actions, contents, issues, and pull
-requests: read/write**. The token owner needs Copilot cloud-agent access. Add the token as the repository Actions secret
-`COPILOT_AGENT_TOKEN`; never print or commit it. Automation also uses this credential to create/update PRs and dispatch
-CI so generated PR workflows are user-authored instead of requiring approval for a GitHub Actions bot. Without it, the
-deterministic workflow falls back to `GITHUB_TOKEN`, which can require manual PR-workflow approval. Issues API agent
-assignment is a public preview, and model availability is plan/policy-dependent. Live Pro verification is still
-required; this configuration is not a claim of live verification.
+Create a user-to-server PAT scoped to this repository with the permissions required by Agent Tasks. Also grant the
+permissions needed for PR publication and CI dispatch: **metadata: read** and **actions, contents, issues, and pull
+requests: read/write**. The token owner needs Copilot coding-agent access. Add the token as the repository Actions
+secret `COPILOT_AGENT_TOKEN`; never print or commit it. Automation may use this credential to create/update PRs and
+dispatch CI so generated PR workflows are user-authored instead of requiring approval for a GitHub Actions bot. The
+Agent Tasks POST uses this PAT exclusively; it never falls back to `GITHUB_TOKEN`.
+
+GitHub Agent Tasks is a public preview available to Copilot Pro, Pro+, and Max, subject to repository policy and model
+availability. `head_ref` plus `base_ref` targets coding execution on the existing PR branch; this is distinct from the
+Issues assignee API, which can request review/assignment without guaranteeing a coding-agent session or edit. A live run
+is still required to verify account, repository-policy, endpoint, and **MAI Code 2** availability. A configured PAT that
+receives 403 or 422 fails visibly; the workflow does not silently fall back to assignee/reviewer APIs.
 
 `drift:probe` remains an explicit failing/reporting runtime alert. It has no safe reference baseline: the workflow does
 not invent one, edit test expectations, or open a drift PR for it. Review runtime behavior and update

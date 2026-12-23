@@ -171,7 +171,7 @@ jobs:
           # A non-fast-forward rejection is intentional: never overwrite remote work.
           git push origin "HEAD:refs/heads/$BRANCH"
           if git diff --quiet "$base" HEAD; then
-            echo "Fast-forwarded $BRANCH to origin/main; no PR diff remains. Leaving PR body and assignment unchanged."
+            echo "Fast-forwarded $BRANCH to origin/main; no PR diff remains. Leaving PR body and Agent Task marker unchanged."
             echo "skipped=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -186,7 +186,7 @@ jobs:
             gh pr view "$pr_number" --repo "$REPOSITORY" --json body --jq '.body' > "$RUNNER_TEMP/pr-body-previous.md"
             # Retain the prior successful marker during report refresh; never mark a new head before POST.
             node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" \
-              preserve-assignment "$RUNNER_TEMP/pr-body.md" "$RUNNER_TEMP/pr-body-previous.md"
+              preserve-task "$RUNNER_TEMP/pr-body.md" "$RUNNER_TEMP/pr-body-previous.md"
             gh pr edit "$pr_number" --repo "$REPOSITORY" --body-file "$RUNNER_TEMP/pr-body.md"
             echo "Updated PR #$pr_number for $BRANCH."
           else
@@ -212,7 +212,7 @@ jobs:
             exit 0
           fi
           echo "::notice::Dispatched CI for $BRANCH after PR creation or reference update."
-      - name: Request automatic Copilot assignment
+      - name: Request automatic Copilot Agent Task
         if: ${{ steps.publish.outputs.pr_number != '' }}
         shell: bash
         env:
@@ -220,35 +220,43 @@ jobs:
           COPILOT_AGENT_TOKEN: ${{ secrets.COPILOT_AGENT_TOKEN }}
           REPOSITORY: ${{ github.repository }}
           PR_NUMBER: ${{ steps.publish.outputs.pr_number }}
+          BRANCH: ${{ matrix.branch }}
         run: |
           set -euo pipefail
-          if [ -z "$COPILOT_AGENT_TOKEN" ]; then
-            echo "::notice::COPILOT_AGENT_TOKEN is not configured; skipping automatic Copilot assignment. Deterministic drift PR automation completed."
+          if [ -z "${COPILOT_AGENT_TOKEN:-}" ]; then
+            echo "::notice::COPILOT_AGENT_TOKEN is not configured; skipping automatic Copilot Agent Task. Deterministic drift PR automation completed."
             exit 0
           fi
-          GH_TOKEN="$GITHUB_TOKEN" gh pr view "$PR_NUMBER" --repo "$REPOSITORY" --json headRefOid \
-            --jq '.headRefOid' > "$RUNNER_TEMP/pr-head-sha.txt"
-          head_sha=$(cat "$RUNNER_TEMP/pr-head-sha.txt")
+          GH_TOKEN="$GITHUB_TOKEN" gh pr view "$PR_NUMBER" --repo "$REPOSITORY" --json headRefOid,headRefName \
+            --jq '[.headRefOid, .headRefName] | @tsv' > "$RUNNER_TEMP/pr-head.txt"
+          IFS=$'\t' read -r head_sha head_ref < "$RUNNER_TEMP/pr-head.txt"
+          if [ "$head_ref" != "$BRANCH" ]; then
+            echo "::error::PR #$PR_NUMBER head changed from $BRANCH to $head_ref; refusing an Agent Task against the wrong branch."
+            exit 1
+          fi
           GH_TOKEN="$GITHUB_TOKEN" gh pr view "$PR_NUMBER" --repo "$REPOSITORY" --json body \
-            --jq '.body' > "$RUNNER_TEMP/pr-body-before-assignment.md"
-          if [ "$(node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" assignment-status "$head_sha" "$RUNNER_TEMP/pr-body-before-assignment.md")" = true ]; then
-            echo "::notice::Copilot assignment was already requested for PR #$PR_NUMBER at $head_sha; skipping."
+            --jq '.body' > "$RUNNER_TEMP/pr-body-before-task.md"
+          if [ "$(node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" task-status "$head_sha" "$RUNNER_TEMP/pr-body-before-task.md")" = true ]; then
+            echo "::notice::Copilot Agent Task was already requested for PR #$PR_NUMBER at $head_sha; skipping."
             exit 0
           fi
           node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" \
-            assignment-payload "$REPOSITORY" "$RUNNER_TEMP/copilot-assignment.json"
-          # The PAT is used only for this direct Issues API assignment request.
-          GH_TOKEN="$COPILOT_AGENT_TOKEN" gh api --method POST \
-            "/repos/$REPOSITORY/issues/$PR_NUMBER/assignees" \
-            --input "$RUNNER_TEMP/copilot-assignment.json" > "$RUNNER_TEMP/copilot-assignment-response.json"
-          # Record the marker only after GitHub accepts the assignment request.
+            task-payload "$REPOSITORY" "$PR_NUMBER" "$BRANCH" "$RUNNER_TEMP/copilot-task.json"
+          # Agent Tasks requires a user-to-server PAT; never substitute GITHUB_TOKEN or fall back to assignee APIs.
+          if ! GH_TOKEN="$COPILOT_AGENT_TOKEN" gh api --method POST \
+            "/agents/repos/$REPOSITORY/tasks" \
+            --input "$RUNNER_TEMP/copilot-task.json" > "$RUNNER_TEMP/copilot-task-response.json"; then
+            echo "::error::GitHub Agent Tasks request failed for PR #$PR_NUMBER at $head_sha. Confirm public-preview access, plan/policy, token permissions, and API availability."
+            exit 1
+          fi
+          # Record the marker only after GitHub accepts the Agent Task request.
           GH_TOKEN="$GITHUB_TOKEN" gh pr view "$PR_NUMBER" --repo "$REPOSITORY" --json body \
-            --jq '.body' > "$RUNNER_TEMP/pr-body-after-assignment.md"
+            --jq '.body' > "$RUNNER_TEMP/pr-body-after-task.md"
           node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" \
-            assignment-marker "$head_sha" "$RUNNER_TEMP/pr-body-after-assignment.md"
+            task-marker "$head_sha" "$RUNNER_TEMP/pr-body-after-task.md"
           GH_TOKEN="$GITHUB_TOKEN" gh pr edit "$PR_NUMBER" --repo "$REPOSITORY" \
-            --body-file "$RUNNER_TEMP/pr-body-after-assignment.md"
-          echo "::notice::Requested Copilot cloud-agent assignment for PR #$PR_NUMBER at $head_sha."
+            --body-file "$RUNNER_TEMP/pr-body-after-task.md"
+          echo "::notice::Requested Copilot MAI Code 2 Agent Task for PR #$PR_NUMBER at $head_sha."
       - name: Report publication skip
         if: ${{ !cancelled() && (steps.baseline.outputs.skipped == 'true' || steps.publish.outputs.skipped == 'true') }}
         shell: bash
