@@ -140,9 +140,20 @@ jobs:
                 echo "Fast-forwarded $BRANCH to origin/main before applying the reference update."
               else
                 echo "$BRANCH diverged from origin/main; rebasing all branch commits onto origin/main."
-                if ! GIT_EDITOR=: git rebase origin/main; then
+                if ! GIT_EDITOR=: git \
+                  -c user.name="opencode-drift[bot]" \
+                  -c user.email="opencode-drift[bot]@users.noreply.github.com" \
+                  rebase origin/main; then
+                  rebase_has_conflicts=false
+                  if git ls-files -u | grep -q .; then
+                    rebase_has_conflicts=true
+                  fi
                   git rebase --abort || true
-                  echo "::error::$BRANCH has conflicts with origin/main. Rebase aborted; resolve manually with git rebase origin/main, then push the preserved branch commits."
+                  if [ "$rebase_has_conflicts" = true ]; then
+                    echo "::error::$BRANCH has conflicts with origin/main. Rebase aborted; resolve manually with git rebase origin/main, then push the preserved branch commits."
+                  else
+                    echo "::error::Automatic rebase of $BRANCH onto origin/main failed without conflicts. Rebase aborted; retry manually and inspect the error above."
+                  fi
                   exit 1
                 fi
                 branch_rebased=true
