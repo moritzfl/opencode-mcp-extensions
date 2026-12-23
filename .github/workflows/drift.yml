@@ -112,7 +112,7 @@ jobs:
         if: steps.check.outputs.status == '1' && steps.baseline.outputs.skipped != 'true'
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.COPILOT_AGENT_TOKEN || secrets.GITHUB_TOKEN }}
           REPOSITORY: ${{ github.repository }}
           REFERENCE: ${{ matrix.reference }}
           BRANCH: ${{ matrix.branch }}
@@ -120,6 +120,7 @@ jobs:
           TITLE: ${{ matrix.title }}
         run: |
           set -euo pipefail
+          gh api /rate_limit >/dev/null
           gh auth setup-git
           git restore --worktree -- "$REFERENCE"
           git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
@@ -202,7 +203,7 @@ jobs:
         if: ${{ steps.publish.outputs.created == 'true' || steps.publish.outputs.reference_updated == 'true' }}
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.COPILOT_AGENT_TOKEN || secrets.GITHUB_TOKEN }}
           BRANCH: ${{ matrix.branch }}
         run: |
           set -euo pipefail

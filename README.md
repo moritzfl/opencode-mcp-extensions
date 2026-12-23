@@ -426,9 +426,11 @@ automation; assignment/API failures remain visible as workflow failures.
 
 Create a fine-grained PAT scoped to this repository with **metadata: read** and **actions, contents, issues, and pull
 requests: read/write**. The token owner needs Copilot cloud-agent access. Add the token as the repository Actions secret
-`COPILOT_AGENT_TOKEN`; never print or commit it. Issues API agent assignment is a public preview, and model availability
-is plan/policy-dependent. Live Pro verification is still required; this configuration is not a claim of live
-verification.
+`COPILOT_AGENT_TOKEN`; never print or commit it. Automation also uses this credential to create/update PRs and dispatch
+CI so generated PR workflows are user-authored instead of requiring approval for a GitHub Actions bot. Without it, the
+deterministic workflow falls back to `GITHUB_TOKEN`, which can require manual PR-workflow approval. Issues API agent
+assignment is a public preview, and model availability is plan/policy-dependent. Live Pro verification is still
+required; this configuration is not a claim of live verification.
 
 `drift:probe` remains an explicit failing/reporting runtime alert. It has no safe reference baseline: the workflow does
 not invent one, edit test expectations, or open a drift PR for it. Review runtime behavior and update
