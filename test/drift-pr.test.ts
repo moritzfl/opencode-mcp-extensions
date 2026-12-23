@@ -180,7 +180,7 @@ test("Copilot Agent Tasks payload is exact and contains no report content", () =
 
 test("Copilot fallback comment starts same-branch coding without a pinned model", () => {
   const comment = taskCommentPayload("moritzfl/opencode-mcp-extensions", 21, "drift/opencode-source")
-  assert.match(comment.body, /^@copilot /)
+  assert.match(comment.body, /^\[Automated drift CI fallback — GitHub Agent Tasks API unavailable\] @copilot /)
   assert.match(comment.body, /Pull request: #21/)
   assert.match(comment.body, /drift\/opencode-source/)
   assert.match(comment.body, /GitHub's Auto model selection/)

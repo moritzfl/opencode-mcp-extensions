@@ -424,8 +424,9 @@ and exact head branch, but does not embed the PR body or report. A hidden `copil
 prevents duplicate requests and is written only after a successful task response while preserving the rest of the body.
 Old assignment markers do not suppress tasks. Body-only edits and the classification workflow do not request tasks;
 later automated reference updates may request a task for the new head SHA. A missing secret produces an Actions notice
-without stopping deterministic PR automation. Any configured-token Agent Tasks API failure, including 403 or 422, fails
-the workflow visibly; there is no assignee/reviewer fallback.
+without stopping deterministic PR automation. Unexpected configured-token Agent Tasks API failures fail visibly. Only
+403/422 use a clearly labeled automated-CI `@copilot` comment fallback; this exception is visible to reviewers and is
+authored by the PAT owner.
 
 ### One-time Copilot setup
 
@@ -433,15 +434,19 @@ Create a user-to-server PAT scoped to this repository with **Agent tasks: read/w
 needed for PR publication and CI dispatch: **metadata: read** and **actions, contents, issues, and pull requests:
 read/write**. The token owner needs Copilot coding-agent access. Add the token as the repository Actions secret
 `COPILOT_AGENT_TOKEN`; never print or commit it. Automation may use this credential to create/update PRs and dispatch CI
-so generated PR workflows are user-authored instead of requiring approval for a GitHub Actions bot. The Agent Tasks POST
-uses this PAT exclusively; it never falls back to `GITHUB_TOKEN`.
+so generated PR workflows are PAT-authored instead of requiring approval for a GitHub Actions bot. Direct Agent Tasks
+creation uses the PAT exclusively and never falls back to `GITHUB_TOKEN`; when it succeeds, Copilot work appears as the
+Copilot agent rather than as a human-authored `@copilot` request.
 
 GitHub Agent Tasks is a public preview available to Copilot Pro, Pro+, and Max, subject to repository policy and model
 availability. `head_ref` plus `base_ref` targets coding execution on the existing PR branch; this is distinct from the
 Issues assignee API, which can request review/assignment without guaranteeing a coding-agent session or edit. A live run
 is still required to verify account, repository-policy, and endpoint availability. If that endpoint returns 403 or 422,
-automation posts an `@copilot` comment that starts a same-branch coding task; GitHub Auto selects the model. Other API
-failures still fail visibly.
+automation posts an `@copilot` comment prefixed `[Automated drift CI fallback — GitHub Agent Tasks API unavailable]`.
+GitHub attributes any comment made with a PAT to the token owner, even when the text identifies CI as the originator;
+server-to-server `GITHUB_TOKEN` cannot start Agent Tasks. Therefore, to avoid the human-bot impression, prefer a PAT
+with **Agent tasks: write** so the direct API path succeeds. GitHub Auto still selects the model; other API failures
+fail visibly.
 
 `drift:probe` remains an explicit failing/reporting runtime alert. It has no safe reference baseline: the workflow does
 not invent one, edit test expectations, or open a drift PR for it. Review runtime behavior and update

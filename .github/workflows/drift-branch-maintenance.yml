@@ -222,7 +222,7 @@ jobs:
               echo "::error::Agent Tasks returned 403/422, and the @copilot fallback comment failed for PR #$PR_NUMBER."
               exit 1
             fi
-            echo "::notice::Agent Tasks returned 403/422; requested same-branch @copilot audit fallback using GitHub Auto."
+            echo "::notice::Agent Tasks returned 403/422. Grant COPILOT_AGENT_TOKEN Agent tasks: write to avoid PAT-authored comments. Requested the explicitly labeled automated-CI @copilot fallback using GitHub Auto."
           else
             echo "::notice::Requested Copilot audit task for PR #$PR_NUMBER at $head_sha using GitHub Auto."
           fi
