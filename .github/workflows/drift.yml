@@ -127,8 +127,11 @@ jobs:
           # Run the helper from the trusted base, not from a drift branch.
           git show origin/main:scripts/drift-pr.ts > "$RUNNER_TEMP/drift-pr.ts"
           branch_fast_forwarded=false
+          branch_rebased=false
+          branch_old_sha=
           if git ls-remote --exit-code --heads origin "refs/heads/$BRANCH" >/dev/null 2>&1; then
             git fetch --no-tags origin "refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
+            branch_old_sha=$(git rev-parse "refs/remotes/origin/$BRANCH")
             git switch --track -c "$BRANCH" "origin/$BRANCH"
             if ! git merge-base --is-ancestor origin/main HEAD; then
               if git merge-base --is-ancestor HEAD origin/main; then
@@ -136,8 +139,13 @@ jobs:
                 branch_fast_forwarded=true
                 echo "Fast-forwarded $BRANCH to origin/main before applying the reference update."
               else
-                echo "::error::$BRANCH diverged from origin/main; manual rebase required (git rebase origin/main). Refusing update without a fast-forward."
-                exit 1
+                echo "$BRANCH diverged from origin/main; rebasing all branch commits onto origin/main."
+                if ! GIT_EDITOR=: git rebase origin/main; then
+                  git rebase --abort || true
+                  echo "::error::$BRANCH has conflicts with origin/main. Rebase aborted; resolve manually with git rebase origin/main, then push the preserved branch commits."
+                  exit 1
+                fi
+                branch_rebased=true
               fi
             fi
           else
@@ -168,8 +176,13 @@ jobs:
             echo "skipped=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # A non-fast-forward rejection is intentional: never overwrite remote work.
-          git push origin "HEAD:refs/heads/$BRANCH"
+          if [ "$branch_rebased" = true ]; then
+            git push \
+              "--force-with-lease=refs/heads/$BRANCH:$branch_old_sha" \
+              origin "HEAD:refs/heads/$BRANCH"
+          else
+            git push origin "HEAD:refs/heads/$BRANCH"
+          fi
           if git diff --quiet "$base" HEAD; then
             echo "Fast-forwarded $BRANCH to origin/main; no PR diff remains. Leaving PR body and Agent Task marker unchanged."
             echo "skipped=true" >> "$GITHUB_OUTPUT"
