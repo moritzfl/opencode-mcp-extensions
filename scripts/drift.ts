@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url"
 import { openCode, openCodeAudit } from "./drift/opencode.ts"
-import { spec } from "./drift/spec.ts"
+import { spec, specAudit } from "./drift/spec.ts"
 import { baseline, changes, save } from "./drift/state.ts"
 
 async function main() {
@@ -25,7 +25,7 @@ async function main() {
     return 0
   }
   console.log("\nUpstream changes need review:\n" + diff.join("\n"))
-  if (scope === "opencode") console.log(`\n${await openCodeAudit(previous, current)}`)
+  console.log(`\n${await (scope === "opencode" ? openCodeAudit(previous, current) : specAudit(previous, current))}`)
   return 1
 }
 

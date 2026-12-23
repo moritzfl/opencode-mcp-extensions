@@ -107,6 +107,12 @@ https://github.com/modelcontextprotocol/ext-beta
   ]) {
     assert.ok(report.includes(change), report)
   }
+  assert.match(report, /--- AUDIT PACK ---/)
+  assert.match(report, /## MCP \(main [0-9a-f]+ -> main [0-9a-f]+\)/)
+  assert.match(report, /## ext-alpha \(main [0-9a-f]+ -> main [0-9a-f]+\)/)
+  assert.match(report, /## ext-beta\nnew source modelcontextprotocol\/ext-beta main [0-9a-f]+/)
+  assert.match(report, /diff --git a\/specification\/beta\/alpha\/alpha\.mdx/)
+  assert.doesNotMatch(report, /SPEC AUDIT PACK TRUNCATED/)
   assert.equal(await f.baseline("spec"), original)
   await core.commit({ [overview]: "unrecognized new format" })
   assert.match(f.check(2, "spec"), /catalog section missing/i)
