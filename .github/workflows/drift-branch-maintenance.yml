@@ -1,0 +1,175 @@
+name: Maintain drift PR branches
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "41 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  maintain:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    concurrency:
+      group: drift-maintenance-${{ matrix.branch }}
+      cancel-in-progress: false
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: MCP published specifications
+            command: drift:spec
+            reference: drift/spec.json
+            branch: drift/mcp-spec
+          - name: OpenCode source
+            command: drift:opencode
+            reference: drift/opencode.json
+            branch: drift/opencode-source
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: !!bool false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+      - run: bun install --frozen-lockfile
+      - name: Align, supersede, or request conflict resolution
+        id: maintain
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.COPILOT_AGENT_TOKEN || secrets.GITHUB_TOKEN }}
+          BRANCH: ${{ matrix.branch }}
+          REFERENCE: ${{ matrix.reference }}
+          CHECK: ${{ matrix.command }}
+        run: |
+          set -euo pipefail
+          gh api /rate_limit >/dev/null
+          gh auth setup-git
+          git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
+          if ! git ls-remote --exit-code --heads origin "refs/heads/$BRANCH" >/dev/null 2>&1; then
+            echo "No remote $BRANCH branch."
+            exit 0
+          fi
+          pr_number="$(gh pr list --base main --head "$BRANCH" --state open --json number --jq '.[0].number // empty')"
+          if [[ -z "$pr_number" ]]; then
+            echo "No open PR for $BRANCH."
+            exit 0
+          fi
+          git fetch --no-tags origin "refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
+          old_sha="$(git rev-parse "refs/remotes/origin/$BRANCH")"
+          main_sha="$(git rev-parse origin/main)"
+          echo "pr_number=$pr_number" >> "$GITHUB_OUTPUT"
+          echo "old_sha=$old_sha" >> "$GITHUB_OUTPUT"
+          echo "main_sha=$main_sha" >> "$GITHUB_OUTPUT"
+
+          git diff --name-only "origin/main...origin/$BRANCH" > "$RUNNER_TEMP/drift-files.txt"
+          reference_only=false
+          if [[ "$(wc -l < "$RUNNER_TEMP/drift-files.txt" | tr -d ' ')" == "1" ]] && [[ "$(cat "$RUNNER_TEMP/drift-files.txt")" == "$REFERENCE" ]]; then
+            reference_only=true
+          fi
+          echo "reference_only=$reference_only" >> "$GITHUB_OUTPUT"
+
+          if git merge-base --is-ancestor origin/main "origin/$BRANCH"; then
+            echo "$BRANCH already contains origin/main."
+            exit 0
+          fi
+
+          set +e
+          bun run "$CHECK" > "$RUNNER_TEMP/main-drift-report.txt" 2>&1
+          aligned_status=$?
+          set -e
+          if [[ "$aligned_status" -ne 0 && "$aligned_status" -ne 1 ]]; then
+            echo "::error::Main drift check exited $aligned_status; refusing branch maintenance."
+            cat "$RUNNER_TEMP/main-drift-report.txt"
+            exit "$aligned_status"
+          fi
+          if [[ "$reference_only" == true && "$aligned_status" == 0 ]]; then
+            gh pr close "$pr_number" --comment "Superseded by main: the current upstream reference is already aligned on \`$main_sha\`; this PR changed only \`$REFERENCE\`."
+            git push origin --delete "$BRANCH"
+            echo "closed_superseded=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git switch --track -c "$BRANCH" "origin/$BRANCH"
+          if git merge-base --is-ancestor HEAD origin/main; then
+            git merge --ff-only origin/main
+            git push origin "HEAD:refs/heads/$BRANCH"
+            echo "fast_forwarded=true" >> "$GITHUB_OUTPUT"
+          else
+            if ! GIT_EDITOR=: git \
+              -c user.name="opencode-drift[bot]" \
+              -c user.email="opencode-drift[bot]@users.noreply.github.com" \
+              rebase origin/main; then
+              if git ls-files -u | grep -q .; then
+                echo "conflict=true" >> "$GITHUB_OUTPUT"
+                git rebase --abort || true
+                exit 0
+              fi
+              git rebase --abort || true
+              echo "::error::Automatic rebase failed without conflicts."
+              exit 1
+            fi
+            git push "--force-with-lease=refs/heads/$BRANCH:$old_sha" origin "HEAD:refs/heads/$BRANCH"
+            echo "rebased=true" >> "$GITHUB_OUTPUT"
+          fi
+
+          if git diff --quiet origin/main HEAD && [[ "$reference_only" == true ]]; then
+            gh pr close "$pr_number" --comment "Closed automatically after rebasing onto main: the branch has no remaining diff, and its original diff changed only \`$REFERENCE\`."
+            git push origin --delete "$BRANCH"
+            echo "closed_rebased=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Request Copilot rebase task
+        if: steps.maintain.outputs.conflict == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COPILOT_AGENT_TOKEN: ${{ secrets.COPILOT_AGENT_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ steps.maintain.outputs.pr_number }}
+          BRANCH: ${{ matrix.branch }}
+          MAIN_SHA: ${{ steps.maintain.outputs.main_sha }}
+          HEAD_SHA: ${{ steps.maintain.outputs.old_sha }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${COPILOT_AGENT_TOKEN:-}" ]]; then
+            echo "::error::Rebase conflict on $BRANCH and COPILOT_AGENT_TOKEN is not configured."
+            exit 1
+          fi
+          git show origin/main:scripts/drift-pr.ts > "$RUNNER_TEMP/drift-pr.ts"
+          gh pr view "$PR_NUMBER" --json body --jq .body > "$RUNNER_TEMP/rebase-body.md"
+          if [[ "$(node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" rebase-task-status "$HEAD_SHA" "$RUNNER_TEMP/rebase-body.md")" == true ]]; then
+            echo "::notice::Copilot rebase task already requested for $HEAD_SHA."
+            exit 0
+          fi
+          node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" rebase-task-payload \
+            "$REPOSITORY" "$PR_NUMBER" "$BRANCH" "$MAIN_SHA" "$RUNNER_TEMP/rebase-task.json"
+          set +e
+          GH_TOKEN="$COPILOT_AGENT_TOKEN" gh api --method POST "/agents/repos/$REPOSITORY/tasks" \
+            --input "$RUNNER_TEMP/rebase-task.json" > "$RUNNER_TEMP/rebase-response.json" 2> "$RUNNER_TEMP/rebase-error.txt"
+          task_status=$?
+          set -e
+          if [[ "$task_status" -ne 0 ]]; then
+            if ! grep -Eq 'HTTP (403|422)([^0-9]|$)' "$RUNNER_TEMP/rebase-error.txt"; then
+              cat "$RUNNER_TEMP/rebase-error.txt" >&2
+              exit 1
+            fi
+            node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" rebase-task-comment-payload \
+              "$REPOSITORY" "$PR_NUMBER" "$BRANCH" "$MAIN_SHA" "$RUNNER_TEMP/rebase-comment.json"
+            GH_TOKEN="$COPILOT_AGENT_TOKEN" gh api --method POST "/repos/$REPOSITORY/issues/$PR_NUMBER/comments" \
+              --input "$RUNNER_TEMP/rebase-comment.json" > "$RUNNER_TEMP/rebase-comment-response.json"
+          fi
+          gh pr view "$PR_NUMBER" --json body --jq .body > "$RUNNER_TEMP/rebase-body-marked.md"
+          node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" rebase-task-marker "$HEAD_SHA" "$RUNNER_TEMP/rebase-body-marked.md"
+          gh pr edit "$PR_NUMBER" --body-file "$RUNNER_TEMP/rebase-body-marked.md"
+          echo "::notice::Requested Copilot to rebase $BRANCH onto $MAIN_SHA and push; task marker recorded for $HEAD_SHA."

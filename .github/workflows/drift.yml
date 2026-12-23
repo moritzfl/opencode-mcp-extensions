@@ -150,7 +150,8 @@ jobs:
                   fi
                   git rebase --abort || true
                   if [ "$rebase_has_conflicts" = true ]; then
-                    echo "::error::$BRANCH has conflicts with origin/main. Rebase aborted; resolve manually with git rebase origin/main, then push the preserved branch commits."
+                    echo "::error::$BRANCH has conflicts with origin/main. Rebase aborted; dispatching dedicated maintenance for Copilot conflict resolution."
+                    gh workflow run drift-branch-maintenance.yml --ref main || echo "::warning::Could not dispatch drift branch maintenance; its next main-push/schedule run will retry."
                   else
                     echo "::error::Automatic rebase of $BRANCH onto origin/main failed without conflicts. Rebase aborted; retry manually and inspect the error above."
                   fi
@@ -228,9 +229,14 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.COPILOT_AGENT_TOKEN || secrets.GITHUB_TOKEN }}
+          COPILOT_AGENT_TOKEN: ${{ secrets.COPILOT_AGENT_TOKEN }}
           BRANCH: ${{ matrix.branch }}
         run: |
           set -euo pipefail
+          if [[ -n "${COPILOT_AGENT_TOKEN:-}" ]]; then
+            echo "::notice::PAT-authored branch activity triggers normal CI; skipping duplicate dispatch for $BRANCH."
+            exit 0
+          fi
           if ! gh workflow run ci.yml --ref "$BRANCH"; then
             echo "::warning::Could not dispatch CI for $BRANCH; deterministic PR automation will continue. Run CI manually if no run appears."
             exit 0
