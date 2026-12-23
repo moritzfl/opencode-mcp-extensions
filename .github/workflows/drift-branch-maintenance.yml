@@ -27,10 +27,12 @@ jobs:
             command: drift:spec
             reference: drift/spec.json
             branch: drift/mcp-spec
+            scope: spec
           - name: OpenCode source
             command: drift:opencode
             reference: drift/opencode.json
             branch: drift/opencode-source
+            scope: opencode
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -52,6 +54,7 @@ jobs:
           BRANCH: ${{ matrix.branch }}
           REFERENCE: ${{ matrix.reference }}
           CHECK: ${{ matrix.command }}
+          SCOPE: ${{ matrix.scope }}
         run: |
           set -euo pipefail
           gh api /rate_limit >/dev/null
@@ -80,11 +83,7 @@ jobs:
           fi
           echo "reference_only=$reference_only" >> "$GITHUB_OUTPUT"
 
-          if git merge-base --is-ancestor origin/main "origin/$BRANCH"; then
-            echo "$BRANCH already contains origin/main."
-            exit 0
-          fi
-
+          # The report must describe the current main checkout, including the latest audit pack.
           set +e
           bun run "$CHECK" > "$RUNNER_TEMP/main-drift-report.txt" 2>&1
           aligned_status=$?
@@ -94,6 +93,7 @@ jobs:
             cat "$RUNNER_TEMP/main-drift-report.txt"
             exit "$aligned_status"
           fi
+          echo "aligned_status=$aligned_status" >> "$GITHUB_OUTPUT"
           if [[ "$reference_only" == true && "$aligned_status" == 0 ]]; then
             gh pr close "$pr_number" --comment "Superseded by main: the current upstream reference is already aligned on \`$main_sha\`; this PR changed only \`$REFERENCE\`."
             git push origin --delete "$BRANCH"
@@ -101,34 +101,148 @@ jobs:
             exit 0
           fi
 
-          git switch --track -c "$BRANCH" "origin/$BRANCH"
-          if git merge-base --is-ancestor HEAD origin/main; then
-            git merge --ff-only origin/main
-            git push origin "HEAD:refs/heads/$BRANCH"
-            echo "fast_forwarded=true" >> "$GITHUB_OUTPUT"
-          else
-            if ! GIT_EDITOR=: git \
-              -c user.name="opencode-drift[bot]" \
-              -c user.email="opencode-drift[bot]@users.noreply.github.com" \
-              rebase origin/main; then
-              if git ls-files -u | grep -q .; then
-                echo "conflict=true" >> "$GITHUB_OUTPUT"
+          if ! git merge-base --is-ancestor origin/main "origin/$BRANCH"; then
+            git switch --track -c "$BRANCH" "origin/$BRANCH"
+            if git merge-base --is-ancestor HEAD origin/main; then
+              git merge --ff-only origin/main
+              git push origin "HEAD:refs/heads/$BRANCH"
+              echo "fast_forwarded=true" >> "$GITHUB_OUTPUT"
+            else
+              if ! GIT_EDITOR=: git \
+                -c user.name="opencode-drift[bot]" \
+                -c user.email="opencode-drift[bot]@users.noreply.github.com" \
+                rebase origin/main; then
+                if git ls-files -u | grep -q .; then
+                  echo "conflict=true" >> "$GITHUB_OUTPUT"
+                  git rebase --abort || true
+                  exit 0
+                fi
                 git rebase --abort || true
-                exit 0
+                echo "::error::Automatic rebase failed without conflicts."
+                exit 1
               fi
-              git rebase --abort || true
-              echo "::error::Automatic rebase failed without conflicts."
-              exit 1
+              git push "--force-with-lease=refs/heads/$BRANCH:$old_sha" origin "HEAD:refs/heads/$BRANCH"
+              echo "rebased=true" >> "$GITHUB_OUTPUT"
             fi
-            git push "--force-with-lease=refs/heads/$BRANCH:$old_sha" origin "HEAD:refs/heads/$BRANCH"
-            echo "rebased=true" >> "$GITHUB_OUTPUT"
+
+            if git diff --quiet origin/main HEAD && [[ "$reference_only" == true ]]; then
+              gh pr close "$pr_number" --comment "Closed automatically after rebasing onto main: the branch has no remaining diff, and its original diff changed only \`$REFERENCE\`."
+              git push origin --delete "$BRANCH"
+              echo "closed_rebased=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            final_sha="$(git rev-parse HEAD)"
+          else
+            echo "$BRANCH already contains origin/main; refreshing its PR evidence without changing the branch."
+            final_sha="$old_sha"
           fi
 
-          if git diff --quiet origin/main HEAD && [[ "$reference_only" == true ]]; then
-            gh pr close "$pr_number" --comment "Closed automatically after rebasing onto main: the branch has no remaining diff, and its original diff changed only \`$REFERENCE\`."
-            git push origin --delete "$BRANCH"
-            echo "closed_rebased=true" >> "$GITHUB_OUTPUT"
+          git diff --name-only "origin/main...$final_sha" > "$RUNNER_TEMP/drift-files.txt"
+          # Build with the trusted helper from main, then preserve the prior task markers.
+          git show origin/main:scripts/drift-pr.ts > "$RUNNER_TEMP/drift-pr.ts"
+          node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" \
+            body "$SCOPE" "$RUNNER_TEMP/main-drift-report.txt" "$RUNNER_TEMP/drift-files.txt" "$RUNNER_TEMP/pr-body.md"
+          gh pr view "$pr_number" --json state,headRefName,headRefOid \
+            --jq '[.state, .headRefName, .headRefOid] | @tsv' > "$RUNNER_TEMP/pr-state.txt"
+          IFS=$'\t' read -r pr_state head_ref live_sha < "$RUNNER_TEMP/pr-state.txt"
+          if [[ "$pr_state" != "OPEN" || "$head_ref" != "$BRANCH" || "$live_sha" != "$final_sha" ]]; then
+            echo "PR #$pr_number changed or closed during maintenance; skipping body and audit refresh."
+            exit 0
           fi
+          gh pr view "$pr_number" --json body --jq .body > "$RUNNER_TEMP/pr-body-previous.md"
+          # Remove only the newline jq adds after the raw JSON field.
+          perl -0pi -e 's/\n\z//' "$RUNNER_TEMP/pr-body-previous.md"
+          node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" \
+            preserve-task "$RUNNER_TEMP/pr-body.md" "$RUNNER_TEMP/pr-body-previous.md"
+          if ! cmp -s "$RUNNER_TEMP/pr-body.md" "$RUNNER_TEMP/pr-body-previous.md"; then
+            gh pr edit "$pr_number" --body-file "$RUNNER_TEMP/pr-body.md"
+            echo "body_updated=true" >> "$GITHUB_OUTPUT"
+            echo "Refreshed PR #$pr_number body from the latest main drift report."
+          else
+            echo "PR #$pr_number body already contains the latest report and classification."
+          fi
+          echo "final_sha=$final_sha" >> "$GITHUB_OUTPUT"
+          echo "audit_ready=true" >> "$GITHUB_OUTPUT"
+      - name: Request Copilot audit task
+        if: steps.maintain.outputs.audit_ready == 'true'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COPILOT_AGENT_TOKEN: ${{ secrets.COPILOT_AGENT_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ steps.maintain.outputs.pr_number }}
+          BRANCH: ${{ matrix.branch }}
+          FINAL_SHA: ${{ steps.maintain.outputs.final_sha }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${COPILOT_AGENT_TOKEN:-}" ]]; then
+            echo "::notice::COPILOT_AGENT_TOKEN is not configured; skipping Copilot audit task after evidence refresh."
+            exit 0
+          fi
+          GH_TOKEN="$GITHUB_TOKEN" gh pr view "$PR_NUMBER" --repo "$REPOSITORY" \
+            --json state,headRefOid,headRefName \
+            --jq '[.state, .headRefOid, .headRefName] | @tsv' > "$RUNNER_TEMP/audit-pr-state.txt"
+          IFS=$'\t' read -r pr_state head_sha head_ref < "$RUNNER_TEMP/audit-pr-state.txt"
+          if [[ "$pr_state" != "OPEN" ]]; then
+            echo "::notice::PR #$PR_NUMBER is no longer open; skipping Copilot audit task."
+            exit 0
+          fi
+          if [[ "$head_ref" != "$BRANCH" || "$head_sha" != "$FINAL_SHA" ]]; then
+            echo "::notice::PR #$PR_NUMBER head changed after maintenance; a later run will audit the new head."
+            exit 0
+          fi
+          GH_TOKEN="$GITHUB_TOKEN" gh pr view "$PR_NUMBER" --repo "$REPOSITORY" --json body \
+            --jq '.body' > "$RUNNER_TEMP/pr-body-before-audit.md"
+          perl -0pi -e 's/\n\z//' "$RUNNER_TEMP/pr-body-before-audit.md"
+          if [[ "$(node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" task-status "$head_sha" "$RUNNER_TEMP/pr-body-before-audit.md")" == true ]]; then
+            echo "::notice::Copilot audit task already requested for PR #$PR_NUMBER at $head_sha; skipping."
+            exit 0
+          fi
+          node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" \
+            task-payload "$REPOSITORY" "$PR_NUMBER" "$BRANCH" "$RUNNER_TEMP/copilot-audit-task.json"
+          set +e
+          GH_TOKEN="$COPILOT_AGENT_TOKEN" gh api --method POST \
+            "/agents/repos/$REPOSITORY/tasks" \
+            --input "$RUNNER_TEMP/copilot-audit-task.json" \
+            > "$RUNNER_TEMP/copilot-audit-response.json" 2> "$RUNNER_TEMP/copilot-audit-error.txt"
+          task_status=$?
+          set -e
+          if [[ "$task_status" -ne 0 ]]; then
+            if ! grep -Eq 'HTTP (403|422)([^0-9]|$)' "$RUNNER_TEMP/copilot-audit-error.txt"; then
+              cat "$RUNNER_TEMP/copilot-audit-error.txt" >&2
+              echo "::error::GitHub Agent Tasks request failed unexpectedly for PR #$PR_NUMBER at $head_sha."
+              exit 1
+            fi
+            node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" \
+              task-comment-payload "$REPOSITORY" "$PR_NUMBER" "$BRANCH" "$RUNNER_TEMP/copilot-audit-comment.json"
+            if ! GH_TOKEN="$COPILOT_AGENT_TOKEN" gh api --method POST \
+              "/repos/$REPOSITORY/issues/$PR_NUMBER/comments" \
+              --input "$RUNNER_TEMP/copilot-audit-comment.json" \
+              > "$RUNNER_TEMP/copilot-audit-comment-response.json"; then
+              echo "::error::Agent Tasks returned 403/422, and the @copilot fallback comment failed for PR #$PR_NUMBER."
+              exit 1
+            fi
+            echo "::notice::Agent Tasks returned 403/422; requested same-branch @copilot audit fallback using GitHub Auto."
+          else
+            echo "::notice::Requested Copilot audit task for PR #$PR_NUMBER at $head_sha using GitHub Auto."
+          fi
+
+          GH_TOKEN="$GITHUB_TOKEN" gh pr view "$PR_NUMBER" --repo "$REPOSITORY" \
+            --json state,headRefOid,headRefName \
+            --jq '[.state, .headRefOid, .headRefName] | @tsv' > "$RUNNER_TEMP/audit-pr-head-after.txt"
+          IFS=$'\t' read -r final_state final_sha final_ref < "$RUNNER_TEMP/audit-pr-head-after.txt"
+          if [[ "$final_state" != "OPEN" || "$final_ref" != "$BRANCH" || "$final_sha" != "$head_sha" ]]; then
+            echo "::warning::PR #$PR_NUMBER changed after task dispatch; marker was not written for $head_sha."
+            exit 0
+          fi
+          GH_TOKEN="$GITHUB_TOKEN" gh pr view "$PR_NUMBER" --repo "$REPOSITORY" --json body \
+            --jq '.body' > "$RUNNER_TEMP/pr-body-after-audit.md"
+          perl -0pi -e 's/\n\z//' "$RUNNER_TEMP/pr-body-after-audit.md"
+          node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" \
+            task-marker "$head_sha" "$RUNNER_TEMP/pr-body-after-audit.md"
+          GH_TOKEN="$GITHUB_TOKEN" gh pr edit "$PR_NUMBER" --repo "$REPOSITORY" \
+            --body-file "$RUNNER_TEMP/pr-body-after-audit.md"
+
       - name: Request Copilot rebase task
         if: steps.maintain.outputs.conflict == 'true'
         shell: bash
@@ -146,8 +260,16 @@ jobs:
             echo "::error::Rebase conflict on $BRANCH and COPILOT_AGENT_TOKEN is not configured."
             exit 1
           fi
+          gh pr view "$PR_NUMBER" --repo "$REPOSITORY" --json state,headRefOid,headRefName \
+            --jq '[.state, .headRefOid, .headRefName] | @tsv' > "$RUNNER_TEMP/rebase-pr-state.txt"
+          IFS=$'\t' read -r pr_state head_sha head_ref < "$RUNNER_TEMP/rebase-pr-state.txt"
+          if [[ "$pr_state" != "OPEN" || "$head_ref" != "$BRANCH" || "$head_sha" != "$HEAD_SHA" ]]; then
+            echo "::notice::PR #$PR_NUMBER is closed or changed; skipping Copilot rebase task."
+            exit 0
+          fi
           git show origin/main:scripts/drift-pr.ts > "$RUNNER_TEMP/drift-pr.ts"
           gh pr view "$PR_NUMBER" --json body --jq .body > "$RUNNER_TEMP/rebase-body.md"
+          perl -0pi -e 's/\n\z//' "$RUNNER_TEMP/rebase-body.md"
           if [[ "$(node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" rebase-task-status "$HEAD_SHA" "$RUNNER_TEMP/rebase-body.md")" == true ]]; then
             echo "::notice::Copilot rebase task already requested for $HEAD_SHA."
             exit 0
