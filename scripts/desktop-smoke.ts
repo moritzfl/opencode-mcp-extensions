@@ -8,6 +8,7 @@ import { join, resolve } from "node:path"
 import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
 import type { ReadableStream } from "node:stream/web"
+import { desktopTarget } from "./desktop-feed.ts"
 
 if (process.platform !== "linux" || !["x64", "arm64"].includes(process.arch))
   throw new Error("The AppImage smoke requires Linux x64 or arm64; use the native DMG smoke on macOS.")
@@ -38,10 +39,8 @@ async function download(): Promise<string> {
   const response = await fetch("https://opencode.ai/update/api/latest/desktop/opencode/")
   if (!response.ok) throw new Error(`Desktop update feed: HTTP ${response.status}`)
   const feed = (await response.json()) as any
-  const release = [feed, ...(feed.history ?? [])].find((candidate) => candidate.version === hostVersion)
-  const target = release?.metadata?.targets?.[targetName] ?? release?.targets?.[targetName]
-  if (!target?.url || !/^[a-f0-9]{64}$/.test(target.sha256 ?? ""))
-    throw new Error(`No checksummed ${targetName} AppImage for OpenCode ${hostVersion}`)
+  const target = desktopTarget(feed, hostVersion, targetName)
+  if (!target) throw new Error(`No checksummed ${targetName} AppImage for OpenCode ${hostVersion}`)
   const file = join(root, "opencode-desktop.AppImage")
   const artifact = await fetch(target.url)
   if (!artifact.ok || !artifact.body) throw new Error(`AppImage download: HTTP ${artifact.status}`)

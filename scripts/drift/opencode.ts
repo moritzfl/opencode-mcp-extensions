@@ -1,3 +1,4 @@
+import { desktopTarget } from "../desktop-feed.ts"
 import { latestOpenCode, upstream, type Upstream } from "./git.ts"
 import { source, type Snapshot } from "./state.ts"
 
@@ -134,11 +135,10 @@ export async function desktopFeedEvidence(version: string) {
     const response = await fetch(desktopFeed, { signal: AbortSignal.timeout(10_000) })
     if (!response.ok) return `Desktop AppImage feed: unavailable (HTTP ${response.status}) for ${version}.`
     const feed = (await response.json()) as any
-    const release = [feed, ...(feed.history ?? [])].find((candidate) => candidate.version === version)
     const evidence = []
     for (const arch of ["linux-x64-appimage", "linux-arm64-appimage"]) {
-      const target = release?.metadata?.targets?.[arch] ?? release?.targets?.[arch]
-      if (target?.url && /^[a-f0-9]{64}$/.test(target.sha256 ?? "")) {
+      const target = desktopTarget(feed, version, arch)
+      if (target) {
         evidence.push(`${arch}: url=${target.url} size=${target.size ?? "unknown"} sha256=${target.sha256}`)
       } else evidence.push(`${arch}: unavailable`)
     }

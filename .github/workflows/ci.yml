@@ -33,7 +33,7 @@ jobs:
       - run: bun run format:check
       - run: bun run typecheck
       - name: Test drift detection and PR automation
-        run: node --experimental-strip-types --test test/drift.test.ts test/drift-pr.test.ts
+        run: node --experimental-strip-types --test test/desktop-feed.test.ts test/drift.test.ts test/drift-pr.test.ts
       - name: Test the packed npm package on OpenCode
         shell: bash
         run: |
