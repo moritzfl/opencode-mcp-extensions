@@ -190,7 +190,7 @@ jobs:
             echo "Updated PR #$pr_number for $BRANCH."
           else
             gh pr create --repo "$REPOSITORY" --base main --head "$BRANCH" --title "$TITLE" --body-file "$RUNNER_TEMP/pr-body.md"
-            echo "pr_created=true" >> "$GITHUB_OUTPUT"
+            echo "created=true" >> "$GITHUB_OUTPUT"
             pr_number=$(gh pr list --repo "$REPOSITORY" --state open --head "$BRANCH" --json number --jq '.[0].number // empty')
           fi
           if [ -z "$pr_number" ]; then
@@ -199,9 +199,7 @@ jobs:
           fi
           echo "pr_number=$pr_number" >> "$GITHUB_OUTPUT"
       - name: Dispatch CI for created or updated branch
-        if:
-          ${{ steps.publish.outputs.[REDACTED:known:0029fd9772a0] == 'true' || steps.publish.outputs.reference_updated
-          == 'true' }}
+        if: ${{ steps.publish.outputs.created == 'true' || steps.publish.outputs.reference_updated == 'true' }}
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -214,7 +212,7 @@ jobs:
           fi
           echo "::notice::Dispatched CI for $BRANCH after PR creation or reference update."
       - name: Request automatic Copilot assignment
-        if: ${{ steps.publish.outputs.pr_created == 'true' || steps.publish.outputs.reference_updated == 'true' }}
+        if: ${{ steps.publish.outputs.created == 'true' || steps.publish.outputs.reference_updated == 'true' }}
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
