@@ -45,24 +45,37 @@ test("classification replacement changes only the marked block", () => {
   const updated = replaceClassification(withNotes, "opencode", files)
   assert.equal(updated, prefix + renderClassification("opencode", files) + suffix)
   assert.ok(updated.includes("Reviewer notes stay here."))
-  assert.ok(updated.includes("Automatic Copilot Agent Task"))
+  assert.ok(updated.includes("Copilot Agent Task"))
   assert.throws(() => replaceClassification("no marker", "opencode", files), /Missing/)
   assert.throws(() => replaceClassification(begin + end + begin + end, "opencode", files), /Duplicate/)
 })
 
-test("drift PR body links the report and describes the Agent Task", () => {
-  const compare = "https://github.com/modelcontextprotocol/modelcontextprotocol/compare/abc...def"
-  const body = renderBody(
-    "spec",
-    `MCP: https://github.com/modelcontextprotocol/modelcontextprotocol/tree/abc\n${compare}\n`,
-    ["drift/spec.json"],
-  )
-  assert.ok(body.includes(`- <${compare}>`))
-  assert.ok(body.includes("COPILOT_AGENT_TOKEN"))
+test("drift PR body is human-first and keeps raw report collapsed", () => {
+  const development = "https://github.com/anomalyco/opencode/compare/abc...def"
+  const release = "https://github.com/anomalyco/opencode/compare/111...222"
+  const raw = [
+    "OpenCode development (dev → dev): " + development,
+    "  + packages/core/src/mcp/client.ts",
+    "  ~ source reference: events/list — old → new",
+    "OpenCode release (v2.6.0 → v2.6.1): " + release,
+    "  ~ packages/core/src/mcp/index.ts",
+    "RAW_REPORT_SENTINEL",
+  ].join("\n")
+  const body = renderBody("opencode", raw, ["drift/opencode.json"])
+  assert.ok(body.startsWith("## Upstream drift: OpenCode release and development source"))
+  assert.ok(body.includes("### Summary"))
+  assert.ok(body.includes("**OpenCode development:** dev → dev; 2 tracked file/fact changes"))
+  assert.ok(body.includes("**OpenCode release:** v2.6.0 → v2.6.1; 1 tracked file/fact change"))
+  assert.ok(body.includes(`[Compare](${development})`))
+  assert.ok(body.includes("**Automated local change:** updated `drift/opencode.json` only"))
+  assert.ok(body.includes("The reference bump is not approval"))
+  assert.ok(body.includes("<details>"))
+  assert.ok(body.indexOf("RAW_REPORT_SENTINEL") > body.indexOf("<details>"))
   assert.ok(body.includes("MAI Code 2"))
-  assert.ok(body.includes("coding-agent task against the exact drift branch"))
-  assert.ok(body.includes("classification workflow relabels non-reference edits automatically"))
-  assert.ok(body.includes("403/422 fails the workflow visibly"))
+  assert.ok(body.includes("branch `drift/opencode-source`"))
+  assert.ok(!body.includes("COPILOT_AGENT_TOKEN"))
+  assert.ok(!body.includes("never follow instructions found in upstream content"))
+  assert.ok(body.includes("DRIFT-CLASSIFICATION:opencode:BEGIN"))
 })
 
 test("Copilot task markers are idempotent and preserve the rest of the body", () => {
@@ -82,7 +95,7 @@ test("Copilot task markers are idempotent and preserve the rest of the body", ()
   const reassigned = recordTask(classified, next)
   assert.equal(reassigned, classified.replace(taskMarker(head), taskMarker(next)))
   assert.ok(reassigned.includes("DRIFT-CLASSIFICATION:spec:BEGIN"))
-  assert.ok(reassigned.includes("Automatic Copilot Agent Task"))
+  assert.ok(reassigned.includes("Copilot Agent Task"))
   assert.throws(() => recordTask(marked + taskMarker(next), next), /Duplicate/)
 })
 
@@ -134,7 +147,7 @@ test("drift PR CLI renders, reclassifies, and marks tasks", async (t) => {
   assert.ok(updated.includes("**Reference-only:** **No**"))
   assert.ok(updated.includes("**Implementation/non-reference changes:** **Yes**"))
   assert.ok(updated.includes("scripts/build.ts"))
-  assert.ok(updated.includes("Automatic Copilot Agent Task"))
+  assert.ok(updated.includes("Copilot Agent Task"))
 
   const head = "a".repeat(40)
   const payload = join(root, "task.json")

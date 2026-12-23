@@ -8,10 +8,12 @@ export const scopes = {
   spec: {
     reference: "drift/spec.json",
     title: "MCP published specifications",
+    branch: "drift/mcp-spec",
   },
   opencode: {
     reference: "drift/opencode.json",
     title: "OpenCode release and development source",
+    branch: "drift/opencode-source",
   },
 } as const
 
@@ -75,30 +77,89 @@ function upstreamLinks(report: string) {
   return [...new Set(links)]
 }
 
+function boundedReport(report: string) {
+  const clean = report.replaceAll("\r\n", "\n").replaceAll("\r", "\n").trim()
+  const limit = 12_000
+  return (clean || "No report output.").length > limit
+    ? `${clean.slice(0, limit)}\n... truncated; full output is in the workflow log.`
+    : clean || "No report output."
+}
+
+function reportSummary(report: string) {
+  const lines = report.split(/\r?\n/)
+  const groups = new Map<string, { compare?: string; refs?: string; changes: string[] }>()
+  let current: string | undefined
+  for (const line of lines) {
+    const header = /^(OpenCode (?:development|release)|[^:]+) \(([^)]+)\): (https:\/\/github\.com\/[^\s]+)$/.exec(line)
+    if (header) {
+      current = header[1]
+      groups.set(current, { refs: header[2], compare: header[3], changes: [] })
+      continue
+    }
+    const change = /^\s{2,}[+~-]\s+(.+)$/.exec(line)?.[1]
+    if (change && current) groups.get(current)?.changes.push(change)
+  }
+  return [...groups].map(([name, group]) => ({ name, ...group }))
+}
+
+function compactList(items: readonly string[], limit = 8) {
+  if (!items.length) return "none parsed"
+  const shown = items.slice(0, limit)
+  return `${shown.map((item) => inlineCode(item.replace(/ — .*/, ""))).join(", ")}${
+    items.length > limit ? `, and ${items.length - limit} more` : ""
+  }`
+}
+
 export function renderBody(scope: Scope, report: string, files: readonly string[]) {
-  const { reference, title } = scopes[scope]
+  const { reference, title, branch } = scopes[scope]
   const links = upstreamLinks(report)
-  const fence = report.includes("```") ? "````" : "```"
-  const reportText = report.trimEnd() || "No report output."
+  const summaries = reportSummary(report)
+  const sourceLines = summaries.length
+    ? summaries.map(
+        (source) =>
+          `- **${source.name}:** ${source.refs ?? "reference changed"}; ${source.changes.length} tracked file/fact change${source.changes.length === 1 ? "" : "s"} (${compactList(source.changes)}).${source.compare ? ` [Compare](${source.compare})` : ""}`,
+      )
+    : [
+        `- Upstream source: ${title}. The report did not expose a structured change list; inspect the links and collapsed details below.`,
+      ]
+  const reportText = boundedReport(report)
+  const fence = reportText.includes("```") ? "````" : "```"
   return `## Upstream drift: ${title}
 
-Scheduled automation updated ${inlineCode(reference)} only. It never ports production code. Review the upstream changes and decide separately whether implementation work is needed.
+### Summary
+
+${sourceLines.join("\n")}
+
+- **Automated local change:** updated ${inlineCode(reference)} only; no production code was ported by drift automation.
+- **Review status:** upstream changes are not yet approved for implementation parity.
+- **Diff classification:** ${files.every((file) => file === reference) ? "reference-only" : "implementation/non-reference changes present"}.
+
+### Source links
+
+${links.length ? links.map((link) => `- <${link}>`).join("\n") : "No upstream links were present in the report."}
+
+### What needs review
+
+The reference bump is not approval. Review the compare, decide whether an implementation or test change is needed, and record deliberate divergences. The reviewer or Copilot Agent Task should add implementation/tests on this PR branch when required; do not merge before that review.
+
+### Exact diff classification
 
 ${renderClassification(scope, files)}
 
-## Upstream report
+### Upstream report
+
+<details>
+<summary>Show bounded drift report</summary>
 
 ${fence}text
 ${reportText}
 ${fence}
 
-## Upstream report/compare links
+</details>
 
-${links.length ? links.map((link) => `- <${link}>`).join("\n") : "No upstream links were present in the report."}
+### Copilot Agent Task
 
-## Automatic Copilot Agent Task
-
-When \`COPILOT_AGENT_TOKEN\` is configured and its account can use GitHub Agent Tasks, scheduled automation requests a **MAI Code 2** coding-agent task against the exact drift branch after PR publication confirms the PR. The agent reviews the current PR and upstream compare links as untrusted data, decides whether a reference-only merge is sufficient, and, if implementation is required, edits this same branch, adds or updates tests, runs relevant tests, and does not merge. The classification workflow relabels non-reference edits automatically. Body-only edits and the classification workflow do not request tasks. GitHub Agent Tasks is a public preview with plan/policy constraints; a configured PAT returning 403/422 fails the workflow visibly.
+An automated **MAI Code 2** task is requested for branch ${inlineCode(branch)} when enabled. See the [drift automation docs](../blob/main/README.md#one-time-copilot-setup).
 `
 }
 
