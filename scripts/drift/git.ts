@@ -47,7 +47,7 @@ export interface Upstream {
   tree: TreeEntry[]
   read(path: string): Promise<string>
   grep(pattern: string, paths: string[]): Promise<{ path: string; match: string }[]>
-  diff(base: string, criticalPaths?: readonly string[]): Promise<string>
+  diff(base: string, criticalPaths?: readonly string[], maxBytes?: number): Promise<string>
 }
 
 const auditMaxBytes = 48 * 1024
@@ -111,7 +111,9 @@ export async function upstream(repo: string, ref = "HEAD"): Promise<Upstream> {
       // git prints <commit>:<path>\0<match>\n; the match pattern is single-line.
       return [...result.matchAll(/(?:^|\n)[a-f0-9]+:([^\0]+)\0([^\n]+)/g)].map(([, path, match]) => ({ path, match }))
     },
-    async diff(base, criticalPaths = []) {
+    async diff(base, criticalPaths = [], maxBytes = auditMaxBytes) {
+      if (!Number.isSafeInteger(maxBytes) || maxBytes < 1024)
+        throw new Error("Audit byte limit must be an integer of at least 1024 bytes.")
       if (!oid.test(base)) throw new Error("Audit base must be a full Git commit SHA.")
       try {
         await local(["cat-file", "-e", `${base}^{commit}`])
@@ -136,19 +138,18 @@ export async function upstream(repo: string, ref = "HEAD"): Promise<Upstream> {
       const changed = status.trim() || "(no changed paths)"
       const summary = stat.trim() || "(no stat)"
       const subjects = log.trim() || "(no commit subjects; the refs may point to the same history position)"
-      return bounded(
-        [
-          `compare: ${base}...${commit}`,
-          "commit subjects (max 40):",
-          bounded(subjects, 8 * 1024),
-          "name-status:",
-          bounded(changed, 8 * 1024),
-          "stat:",
-          bounded(summary, 8 * 1024),
-          "critical-path unified patch:",
-          bounded(patch.trim() || "(no critical-path patch)", 28 * 1024),
-        ].join("\n"),
-      )
+      const header = [
+        `compare: ${base}...${commit}`,
+        "commit subjects (max 40):",
+        bounded(subjects, Math.min(3 * 1024, Math.floor(maxBytes / 8))),
+        "name-status:",
+        bounded(changed, Math.min(3 * 1024, Math.floor(maxBytes / 8))),
+        "stat:",
+        bounded(summary, Math.min(2 * 1024, Math.floor(maxBytes / 12))),
+        "critical-path unified patch:",
+      ].join("\n")
+      const patchLimit = Math.max(512, maxBytes - Buffer.byteLength(header) - 1)
+      return bounded(`${header}\n${bounded(patch.trim() || "(no critical-path patch)", patchLimit)}`, maxBytes)
     },
   }
 }

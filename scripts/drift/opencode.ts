@@ -20,7 +20,7 @@ function criticalOpenCodePath(path: string) {
   )
 }
 
-function boundAudit(text: string, max = 48 * 1024) {
+function boundAudit(text: string, max = 44 * 1024) {
   if (Buffer.byteLength(text) <= max) return text
   const marker = "[AUDIT PACK TRUNCATED: omitted remaining source evidence]"
   const endMarker = "--- END AUDIT PACK ---"
@@ -166,7 +166,16 @@ export async function openCodeAudit(previous: Snapshot, current: Snapshot): Prom
   for (const name of ["OpenCode release", "OpenCode development"]) {
     const before = previous.sources[name]
     const after = current.sources[name]
-    if (!before || !after || (before.commit === after.commit && before.repo === after.repo)) continue
+    const heading = `## ${name}`
+    if (!before || !after) {
+      sections.push(heading, "Evidence unavailable: missing release or development snapshot.")
+      continue
+    }
+    sections.push(`${heading} (${before.ref} ${before.commit} -> ${after.ref} ${after.commit})`)
+    if (before.commit === after.commit && before.repo === after.repo) {
+      sections.push("Evidence unchanged: source commit and repository did not change.")
+      continue
+    }
     const changedPaths = [...new Set([...Object.keys(before.files), ...Object.keys(after.files)])]
       .filter((path) => before.files[path] !== after.files[path])
       .filter(criticalOpenCodePath)
@@ -177,11 +186,11 @@ export async function openCodeAudit(previous: Snapshot, current: Snapshot): Prom
       const currentUpstream = await upstream(after.repo, ref)
       if (currentUpstream.commit !== after.commit)
         evidence = `Audit ref moved after snapshot: expected ${after.commit}, resolved ${currentUpstream.commit}.`
-      else evidence = await currentUpstream.diff(before.commit, changedPaths)
+      else evidence = await currentUpstream.diff(before.commit, changedPaths, 20 * 1024)
     } catch (error) {
       evidence = `Audit unavailable: ${error instanceof Error ? error.message : String(error)}`
     }
-    sections.push(`## ${name} (${before.ref} ${before.commit} -> ${after.ref} ${after.commit})`, evidence)
+    sections.push(evidence)
   }
   sections.push("--- END AUDIT PACK ---")
   return boundAudit(sections.join("\n"))

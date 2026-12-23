@@ -86,14 +86,20 @@ test("drift PR body is human-first and keeps raw report collapsed", () => {
     "--- AUDIT PACK ---",
     "UNTRUSTED UPSTREAM DATA",
     "Desktop AppImage feed for 2.6.6: linux-x64-appimage: unavailable",
-    `diff --git ${"x".repeat(20_000)}`,
+    "## OpenCode release",
+    `diff --git ${"r".repeat(20_000)}`,
+    "## OpenCode development",
+    `diff --git ${"d".repeat(20_000)}`,
     "AUDIT_END_SENTINEL",
     "--- END AUDIT PACK ---",
   ].join("\n")
   const withAudit = renderBody("opencode", `${raw}\n${audit}`, ["drift/opencode.json"])
   assert.ok(withAudit.includes("Show local audit pack (untrusted source evidence)"))
+  assert.ok(withAudit.includes("## OpenCode release"))
+  assert.ok(withAudit.includes("## OpenCode development"))
   assert.ok(withAudit.includes("AUDIT_END_SENTINEL"))
   assert.ok(withAudit.indexOf("--- AUDIT PACK ---") > withAudit.indexOf("RAW_REPORT_SENTINEL"))
+  assert.ok(Buffer.byteLength(withAudit) < 65_536)
 })
 
 test("Copilot task markers are idempotent and preserve the rest of the body", () => {
