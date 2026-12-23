@@ -1,0 +1,54 @@
+name: Drift PR classification
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  classify:
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'drift/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Execute the trusted base helper, never code from the PR branch.
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+      - name: Recalculate classification from PR files
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          set -euo pipefail
+          case "$HEAD_REF" in
+            drift/mcp-spec) scope=spec ;;
+            drift/opencode-source) scope=opencode ;;
+            *)
+              echo "No reference allowlist is configured for $HEAD_REF; leaving its PR body unchanged."
+              exit 0
+              ;;
+          esac
+          gh api --paginate "repos/$REPOSITORY/pulls/$PR_NUMBER/files?per_page=100" \
+            --jq '.[].filename' > "$RUNNER_TEMP/changed-files.txt"
+          if [ ! -s "$RUNNER_TEMP/changed-files.txt" ]; then
+            echo "GitHub returned no changed files; leaving the PR body unchanged."
+            exit 1
+          fi
+          gh pr view "$PR_NUMBER" --repo "$REPOSITORY" --json body --jq '.body' > "$RUNNER_TEMP/pr-body.md"
+          node --experimental-strip-types scripts/drift-pr.ts \
+            classify "$scope" "$RUNNER_TEMP/changed-files.txt" "$RUNNER_TEMP/pr-body.md"
+          gh pr edit "$PR_NUMBER" --repo "$REPOSITORY" --body-file "$RUNNER_TEMP/pr-body.md"

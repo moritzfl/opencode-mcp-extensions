@@ -9,20 +9,258 @@ permissions:
   contents: read
 
 jobs:
-  check:
+  references:
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
+    concurrency:
+      group: drift-reference-${{ matrix.scope }}
+      cancel-in-progress: false
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: MCP published specifications
             command: drift:spec
+            scope: spec
+            reference: drift/spec.json
+            branch: drift/mcp-spec
+            title: "Update MCP specification drift reference"
           - name: OpenCode release and development source
             command: drift:opencode
-          - name: OpenCode default and experimental behavior
-            command: drift:probe
+            scope: opencode
+            reference: drift/opencode.json
+            branch: drift/opencode-source
+            title: "Update OpenCode source drift reference"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+      - run: bun install --frozen-lockfile
+      - name: Run reference check
+        id: check
+        shell: bash
+        env:
+          CHECK: ${{ matrix.command }}
+        run: |
+          set +e
+          bun run "$CHECK" 2>&1 | tee "$RUNNER_TEMP/drift-report.txt"
+          status=${PIPESTATUS[0]}
+          set -e
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          if [ "$status" -ne 0 ] && [ "$status" -ne 1 ]; then
+            exit "$status"
+          fi
+          exit 0
+      - name: Publish report
+        if: ${{ !cancelled() && steps.check.outcome != 'skipped' }}
+        shell: bash
+        run: |
+          {
+            echo "Exit status: ${{ steps.check.outputs.status }}"
+            echo '```text'
+            cat "$RUNNER_TEMP/drift-report.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Write and verify reference baseline
+        id: baseline
+        if: steps.check.outputs.status == '1'
+        shell: bash
+        env:
+          CHECK: ${{ matrix.command }}
+          REFERENCE: ${{ matrix.reference }}
+          SCOPE: ${{ matrix.scope }}
+        run: |
+          set -euo pipefail
+          bun run "$CHECK" --write-baseline
+          set +e
+          bun run "$CHECK" 2>&1 | tee "$RUNNER_TEMP/drift-verified-report.txt"
+          status=${PIPESTATUS[0]}
+          set -e
+          if [ "$status" -ne 0 ]; then
+            echo "Reference verification returned $status; refusing to publish."
+            exit "$status"
+          fi
+          {
+            git diff --name-only
+            git ls-files --others --exclude-standard
+          } | sort -u > "$RUNNER_TEMP/baseline-files.txt"
+          if grep -Fvx -- "$REFERENCE" "$RUNNER_TEMP/baseline-files.txt" | grep -q .; then
+            echo "Baseline command changed files outside $REFERENCE; refusing to publish."
+            grep -Fvx -- "$REFERENCE" "$RUNNER_TEMP/baseline-files.txt" || true
+            exit 1
+          fi
+          if ! grep -Fxq -- "$REFERENCE" "$RUNNER_TEMP/baseline-files.txt"; then
+            echo "No reference diff exists after the aligned rerun; skipping PR publication."
+            echo "skipped=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          cp -- "$REFERENCE" "$RUNNER_TEMP/$SCOPE.reference.json"
+      - name: Create or update review PR
+        id: publish
+        if: steps.check.outputs.status == '1' && steps.baseline.outputs.skipped != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          REFERENCE: ${{ matrix.reference }}
+          BRANCH: ${{ matrix.branch }}
+          SCOPE: ${{ matrix.scope }}
+          TITLE: ${{ matrix.title }}
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          git restore --worktree -- "$REFERENCE"
+          git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
+          # Run the helper from the trusted base, not from a drift branch.
+          git show origin/main:scripts/drift-pr.ts > "$RUNNER_TEMP/drift-pr.ts"
+          branch_fast_forwarded=false
+          if git ls-remote --exit-code --heads origin "refs/heads/$BRANCH" >/dev/null 2>&1; then
+            git fetch --no-tags origin "refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
+            git switch --track -c "$BRANCH" "origin/$BRANCH"
+            if ! git merge-base --is-ancestor origin/main HEAD; then
+              if git merge-base --is-ancestor HEAD origin/main; then
+                git merge --ff-only origin/main
+                branch_fast_forwarded=true
+                echo "Fast-forwarded $BRANCH to origin/main before applying the reference update."
+              else
+                echo "::error::$BRANCH diverged from origin/main; manual rebase required (git rebase origin/main). Refusing update without a fast-forward."
+                exit 1
+              fi
+            fi
+          else
+            git switch -c "$BRANCH" origin/main
+          fi
+          if ! git diff --quiet || ! git diff --cached --quiet || [ -n "$(git ls-files --others --exclude-standard)" ]; then
+            echo "::error::Unexpected uncommitted changes on $BRANCH; refusing to overwrite them."
+            exit 1
+          fi
+          cp -- "$RUNNER_TEMP/$SCOPE.reference.json" "$REFERENCE"
+          git add -- "$REFERENCE"
+          reference_updated=false
+          if ! git diff --cached --quiet; then
+            git -c user.name="opencode-drift[bot]" \
+              -c user.email="opencode-drift[bot]@users.noreply.github.com" \
+              commit -m "chore(drift): update $SCOPE reference"
+            # Validate only the new automation commit; older implementation commits remain untouched.
+            git diff-tree --no-commit-id --name-only -r HEAD > "$RUNNER_TEMP/reference-commit-files.txt"
+            if [ "$(wc -l < "$RUNNER_TEMP/reference-commit-files.txt")" -ne 1 ] || [ "$(cat "$RUNNER_TEMP/reference-commit-files.txt")" != "$REFERENCE" ]; then
+              echo "::error::Generated commit must contain exactly $REFERENCE; refusing push."
+              exit 1
+            fi
+            reference_updated=true
+          fi
+          base=$(git merge-base origin/main HEAD)
+          if git diff --quiet "$base" HEAD && [ "$branch_fast_forwarded" = false ]; then
+            echo "No PR diff remains for $BRANCH; leaving the branch and PR unchanged."
+            echo "skipped=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # A non-fast-forward rejection is intentional: never overwrite remote work.
+          git push origin "HEAD:refs/heads/$BRANCH"
+          if git diff --quiet "$base" HEAD; then
+            echo "Fast-forwarded $BRANCH to origin/main; no PR diff remains. Leaving PR body and assignment unchanged."
+            echo "skipped=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$reference_updated" = true ]; then
+            echo "reference_updated=true" >> "$GITHUB_OUTPUT"
+          fi
+          git diff --name-only "$base" HEAD > "$RUNNER_TEMP/changed-files.txt"
+          node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" \
+            body "$SCOPE" "$RUNNER_TEMP/drift-report.txt" "$RUNNER_TEMP/changed-files.txt" "$RUNNER_TEMP/pr-body.md"
+          pr_number=$(gh pr list --repo "$REPOSITORY" --state open --head "$BRANCH" --json number --jq '.[0].number // empty')
+          if [ -n "$pr_number" ]; then
+            gh pr view "$pr_number" --repo "$REPOSITORY" --json body --jq '.body' > "$RUNNER_TEMP/pr-body-previous.md"
+            # Retain the prior successful marker during report refresh; never mark a new head before POST.
+            node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" \
+              preserve-assignment "$RUNNER_TEMP/pr-body.md" "$RUNNER_TEMP/pr-body-previous.md"
+            gh pr edit "$pr_number" --repo "$REPOSITORY" --body-file "$RUNNER_TEMP/pr-body.md"
+            echo "Updated PR #$pr_number for $BRANCH."
+          else
+            gh pr create --repo "$REPOSITORY" --base main --head "$BRANCH" --title "$TITLE" --body-file "$RUNNER_TEMP/pr-body.md"
+            echo "pr_created=true" >> "$GITHUB_OUTPUT"
+            pr_number=$(gh pr list --repo "$REPOSITORY" --state open --head "$BRANCH" --json number --jq '.[0].number // empty')
+          fi
+          if [ -z "$pr_number" ]; then
+            echo "Could not resolve the drift PR number."
+            exit 1
+          fi
+          echo "pr_number=$pr_number" >> "$GITHUB_OUTPUT"
+      - name: Dispatch CI for created or updated branch
+        if:
+          ${{ steps.publish.outputs.[REDACTED:known:0029fd9772a0] == 'true' || steps.publish.outputs.reference_updated
+          == 'true' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BRANCH: ${{ matrix.branch }}
+        run: |
+          set -euo pipefail
+          if ! gh workflow run ci.yml --ref "$BRANCH"; then
+            echo "::warning::Could not dispatch CI for $BRANCH; deterministic PR automation will continue. Run CI manually if no run appears."
+            exit 0
+          fi
+          echo "::notice::Dispatched CI for $BRANCH after PR creation or reference update."
+      - name: Request automatic Copilot assignment
+        if: ${{ steps.publish.outputs.pr_created == 'true' || steps.publish.outputs.reference_updated == 'true' }}
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COPILOT_AGENT_TOKEN: ${{ secrets.COPILOT_AGENT_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ steps.publish.outputs.pr_number }}
+        run: |
+          set -euo pipefail
+          if [ -z "$COPILOT_AGENT_TOKEN" ]; then
+            echo "::notice::COPILOT_AGENT_TOKEN is not configured; skipping automatic Copilot assignment. Deterministic drift PR automation completed."
+            exit 0
+          fi
+          GH_TOKEN="$GITHUB_TOKEN" gh pr view "$PR_NUMBER" --repo "$REPOSITORY" --json headRefOid \
+            --jq '.headRefOid' > "$RUNNER_TEMP/pr-head-sha.txt"
+          head_sha=$(cat "$RUNNER_TEMP/pr-head-sha.txt")
+          GH_TOKEN="$GITHUB_TOKEN" gh pr view "$PR_NUMBER" --repo "$REPOSITORY" --json body \
+            --jq '.body' > "$RUNNER_TEMP/pr-body-before-assignment.md"
+          if [ "$(node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" assignment-status "$head_sha" "$RUNNER_TEMP/pr-body-before-assignment.md")" = true ]; then
+            echo "::notice::Copilot assignment was already requested for PR #$PR_NUMBER at $head_sha; skipping."
+            exit 0
+          fi
+          node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" \
+            assignment-payload "$REPOSITORY" "$RUNNER_TEMP/copilot-assignment.json"
+          # The PAT is used only for this direct Issues API assignment request.
+          GH_TOKEN="$COPILOT_AGENT_TOKEN" gh api --method POST \
+            "/repos/$REPOSITORY/issues/$PR_NUMBER/assignees" \
+            --input "$RUNNER_TEMP/copilot-assignment.json" > "$RUNNER_TEMP/copilot-assignment-response.json"
+          # Record the marker only after GitHub accepts the assignment request.
+          GH_TOKEN="$GITHUB_TOKEN" gh pr view "$PR_NUMBER" --repo "$REPOSITORY" --json body \
+            --jq '.body' > "$RUNNER_TEMP/pr-body-after-assignment.md"
+          node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" \
+            assignment-marker "$head_sha" "$RUNNER_TEMP/pr-body-after-assignment.md"
+          GH_TOKEN="$GITHUB_TOKEN" gh pr edit "$PR_NUMBER" --repo "$REPOSITORY" \
+            --body-file "$RUNNER_TEMP/pr-body-after-assignment.md"
+          echo "::notice::Requested Copilot cloud-agent assignment for PR #$PR_NUMBER at $head_sha."
+      - name: Report publication skip
+        if: ${{ !cancelled() && (steps.baseline.outputs.skipped == 'true' || steps.publish.outputs.skipped == 'true') }}
+        shell: bash
+        run: echo "Drift PR publication skipped; see the preceding steps for the outcome." >> "$GITHUB_STEP_SUMMARY"
+
+  probe:
+    name: OpenCode default and experimental behavior
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -31,21 +269,25 @@ jobs:
         with:
           bun-version-file: .bun-version
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        if: matrix.command == 'drift:probe'
         with:
           node-version: "24"
       - run: bun install --frozen-lockfile
-      - name: Run check
+      - name: Run failing/runtime probe
         id: check
         shell: bash
-        env:
-          CHECK: ${{ matrix.command }}
-        run: bun run "$CHECK" 2>&1 | tee "$RUNNER_TEMP/drift-report.txt"
+        run: |
+          set +e
+          bun run drift:probe 2>&1 | tee "$RUNNER_TEMP/drift-report.txt"
+          status=${PIPESTATUS[0]}
+          set -e
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          exit "$status"
       - name: Publish report
         if: ${{ !cancelled() && steps.check.outcome != 'skipped' }}
         shell: bash
         run: |
           {
+            echo "Exit status: ${{ steps.check.outputs.status }}"
             echo '```text'
             cat "$RUNNER_TEMP/drift-report.txt"
             echo '```'

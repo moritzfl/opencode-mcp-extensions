@@ -387,10 +387,53 @@ items and upstream comparison links), and `2` if the check could not complete. T
 `DRIFT_CACHE_DIR` overrides the cache directory. The runtime probe installs the exact tagged CLI temporarily through
 npm, or accepts `TEST_OPENCODE` pointing at that release.
 
-After reviewing a source report, run `bun run drift:spec --write-baseline` or `bun run drift:opencode --write-baseline`
-and inspect the diff in [`drift/`](drift/). For a runtime change, verify the new behavior before updating the
-expectations in [`test/opencode.test.ts`](test/opencode.test.ts). The scheduled workflow cannot update baselines or
-disable plugins.
+For `drift:spec` and `drift:opencode`, the scheduled workflow distinguishes aligned (`0`), drift (`1`), and error (`2`).
+On drift it writes only `drift/spec.json` or `drift/opencode.json`, reruns the check, and publishes only when the rerun
+is aligned and that reference file has a diff. Setup and parse errors still fail. The fixed branches `drift/mcp-spec`
+and `drift/opencode-source` each have at most one open review PR, and nothing auto-merges. Automation never ports
+production code. A strictly stale fixed branch fast-forwards to `origin/main` before its reference update; a diverged
+branch fails with manual rebase instructions. Existing human/Copilot implementation, test, and tooling commits are
+preserved. Automation adds at most one new automation commit, verified to contain exactly the reference file, and uses a
+regular fast-forward push. The full branch diff still drives classification, so preserved non-reference work is labeled
+**Implementation/non-reference changes: Yes**.
+
+After PR creation or a reference update, the workflow makes one best-effort `gh workflow run ci.yml --ref <branch>`
+dispatch using `actions: write`; failure emits a visible warning. This is a branch `workflow_dispatch` run, not a
+PR-context check. GitHub can still suppress the initial `pull_request` event for a PR created with `GITHUB_TOKEN`. Later
+reviewer pushes trigger the normal PR workflows; if no CI run appears, use the manual CI workflow. The initial body is
+already classified.
+
+Each generated PR body contains the upstream report and clickable source/compare links plus a classification marker. The
+[classification workflow](.github/workflows/drift-pr-classification.yml) recalculates that marker from the actual PR
+files on same-repo `drift/*` branches when the PR is opened, synchronized, reopened, or marked ready for review. It
+replaces only the marker. **Reference-only: Yes** means no file outside the exact reference allowlist changed;
+**Implementation/non-reference changes: Yes** means any other file changed, including tests or tooling. This label
+describes diff contents, not proof that upstream needs no implementation work. Later non-reference edits are relabeled
+automatically.
+
+Generated bodies state that automatic **MAI Code 2** assignment is requested after PR creation or a reference-branch
+update when `COPILOT_AGENT_TOKEN` is configured. The scheduled workflow uses the Issues API directly with static
+instructions to treat the PR body and upstream compare links as untrusted data, decide whether a reference-only merge is
+sufficient, and, if needed, edit the same branch, add or update tests, run relevant tests, and not merge. A hidden
+head-SHA marker prevents duplicate requests; it is written only after a successful assignment response and preserves the
+rest of the body, including classification markers. Body-only edits, the classification workflow, and human
+implementation pushes do not themselves request assignment. A later automated reference update preserves those commits
+and may request assignment for the new head SHA. A missing secret produces an Actions notice without stopping
+deterministic PR automation; assignment/API failures remain visible as workflow failures.
+
+### One-time Copilot setup
+
+Create a fine-grained PAT scoped to this repository with **metadata: read** and **actions, contents, issues, and pull
+requests: read/write**. The token owner needs Copilot cloud-agent access. Add the token as the repository Actions secret
+`COPILOT_AGENT_TOKEN`; never print or commit it. Issues API agent assignment is a public preview, and model availability
+is plan/policy-dependent. Live Pro verification is still required; this configuration is not a claim of live
+verification.
+
+`drift:probe` remains an explicit failing/reporting runtime alert. It has no safe reference baseline: the workflow does
+not invent one, edit test expectations, or open a drift PR for it. Review runtime behavior and update
+[`test/opencode.test.ts`](test/opencode.test.ts) only after verifying the new behavior. For a manual source review, run
+`bun run drift:spec --write-baseline` or `bun run drift:opencode --write-baseline` and inspect the diff in
+[`drift/`](drift/).
 
 ## License
 
