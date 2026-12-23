@@ -29,6 +29,7 @@ async function fixture(t: TestContext) {
     GIT_CONFIG_KEY_0: `url.${pathToFileURL(remotes).href}/.insteadOf`,
     GIT_CONFIG_VALUE_0: "https://github.com/",
     DRIFT_CACHE_DIR: join(root, "cache"),
+    DRIFT_DESKTOP_FEED: `data:application/json,${encodeURIComponent(JSON.stringify({ history: [] }))}`,
   }
   async function repository(name: string, branch = "main") {
     const dir = join(remotes, name + ".git")
@@ -140,6 +141,12 @@ test("OpenCode watch: independent development and stable refs, opt-in flags and 
   assert.match(dev, /OpenCode development \(dev → dev\)/)
   assert.match(dev, /\+ experimental\.mcp_tasks/)
   assert.match(dev, /\+ source reference: tasks\/get/)
+  assert.match(dev, /--- AUDIT PACK ---/)
+  assert.match(dev, /UNTRUSTED UPSTREAM DATA/)
+  assert.match(dev, /commit subjects \(max 40\):\n[0-9a-f]+ upstream fixture/)
+  assert.match(dev, /diff --git a\/packages\/core\/src\/mcp\/client\.ts/)
+  assert.match(dev, /Desktop AppImage feed for 2\.10\.0:/)
+  assert.match(dev, /linux-x64-appimage: unavailable/)
   assert.doesNotMatch(dev, /OpenCode release \(/)
   assert.equal(await f.baseline("opencode"), original)
   f.check(0, "opencode", "--write-baseline")

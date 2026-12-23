@@ -47,6 +47,19 @@ export interface Upstream {
   tree: TreeEntry[]
   read(path: string): Promise<string>
   grep(pattern: string, paths: string[]): Promise<{ path: string; match: string }[]>
+  diff(base: string, criticalPaths?: readonly string[]): Promise<string>
+}
+
+const auditMaxBytes = 48 * 1024
+
+function bounded(text: string, limit = auditMaxBytes) {
+  const clean = text.trimEnd()
+  if (Buffer.byteLength(clean) <= limit) return clean
+  const lines = clean.split("\n")
+  let end = lines.length
+  const marker = "[AUDIT TRUNCATED: omitted remaining lines/hunks]"
+  while (end > 0 && Buffer.byteLength(lines.slice(0, end).join("\n") + `\n${marker}`) > limit) end--
+  return `${lines.slice(0, end).join("\n")}\n${marker}`
 }
 
 /** Fetch upstream data without checking out or executing any upstream files. Always resolve the live ref first. */
@@ -97,6 +110,45 @@ export async function upstream(repo: string, ref = "HEAD"): Promise<Upstream> {
       )
       // git prints <commit>:<path>\0<match>\n; the match pattern is single-line.
       return [...result.matchAll(/(?:^|\n)[a-f0-9]+:([^\0]+)\0([^\n]+)/g)].map(([, path, match]) => ({ path, match }))
+    },
+    async diff(base, criticalPaths = []) {
+      if (!oid.test(base)) throw new Error("Audit base must be a full Git commit SHA.")
+      try {
+        await local(["cat-file", "-e", `${base}^{commit}`])
+      } catch {
+        // Only audit old history on demand. Fetching into a bare cache never executes upstream code.
+        await local(["fetch", "--quiet", "--no-tags", url, base])
+      }
+      await local(["cat-file", "-e", `${base}^{commit}`])
+      if ((await local(["rev-parse", "--is-shallow-repository"])).trim() === "true") {
+        // Depth-one snapshots cannot reliably enumerate intervening commits. Expand once, only for an audit.
+        await local(["fetch", "--quiet", "--no-tags", "--unshallow", url])
+      }
+      const range = `${base}..${commit}`
+      const [log, status, stat, patch] = await Promise.all([
+        local(["log", "--format=%h %s", "--max-count=40", range]),
+        local(["diff", "--name-status", base, commit], true),
+        local(["diff", "--stat", "--stat-width=80", base, commit], true),
+        criticalPaths.length
+          ? local(["diff", "--unified=3", base, commit, "--", ...criticalPaths], true)
+          : Promise.resolve(""),
+      ])
+      const changed = status.trim() || "(no changed paths)"
+      const summary = stat.trim() || "(no stat)"
+      const subjects = log.trim() || "(no commit subjects; the refs may point to the same history position)"
+      return bounded(
+        [
+          `compare: ${base}...${commit}`,
+          "commit subjects (max 40):",
+          bounded(subjects, 8 * 1024),
+          "name-status:",
+          bounded(changed, 8 * 1024),
+          "stat:",
+          bounded(summary, 8 * 1024),
+          "critical-path unified patch:",
+          bounded(patch.trim() || "(no critical-path patch)", 28 * 1024),
+        ].join("\n"),
+      )
     },
   }
 }
