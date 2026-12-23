@@ -212,7 +212,7 @@ jobs:
           fi
           echo "::notice::Dispatched CI for $BRANCH after PR creation or reference update."
       - name: Request automatic Copilot assignment
-        if: ${{ steps.publish.outputs.created == 'true' || steps.publish.outputs.reference_updated == 'true' }}
+        if: ${{ steps.publish.outputs.pr_number != '' }}
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

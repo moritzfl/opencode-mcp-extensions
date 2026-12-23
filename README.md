@@ -416,10 +416,11 @@ update when `COPILOT_AGENT_TOKEN` is configured. The scheduled workflow uses the
 instructions to treat the PR body and upstream compare links as untrusted data, decide whether a reference-only merge is
 sufficient, and, if needed, edit the same branch, add or update tests, run relevant tests, and not merge. A hidden
 head-SHA marker prevents duplicate requests; it is written only after a successful assignment response and preserves the
-rest of the body, including classification markers. Body-only edits, the classification workflow, and human
-implementation pushes do not themselves request assignment. A later automated reference update preserves those commits
-and may request assignment for the new head SHA. A missing secret produces an Actions notice without stopping
-deterministic PR automation; assignment/API failures remain visible as workflow failures.
+rest of the body, including classification markers. A later drift run retries an unmarked PR after an assignment
+failure, while an already-marked head is skipped. Body-only edits, the classification workflow, and human implementation
+pushes do not themselves request assignment. A later automated reference update preserves those commits and may request
+assignment for the new head SHA. A missing secret produces an Actions notice without stopping deterministic PR
+automation; assignment/API failures remain visible as workflow failures.
 
 ### One-time Copilot setup
 
