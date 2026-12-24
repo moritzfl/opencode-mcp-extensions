@@ -51,6 +51,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.COPILOT_BOT_TOKEN || secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
           BRANCH: ${{ matrix.branch }}
           REFERENCE: ${{ matrix.reference }}
           CHECK: ${{ matrix.command }}
