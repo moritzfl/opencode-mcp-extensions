@@ -29,13 +29,13 @@ jobs:
             scope: spec
             reference: drift/spec.json
             branch: drift/mcp-spec
-            title: "Update MCP specification drift reference"
+            title: "Review MCP specification changes"
           - name: OpenCode release and development source
             command: drift:opencode
             scope: opencode
             reference: drift/opencode.json
             branch: drift/opencode-source
-            title: "Update OpenCode source drift reference"
+            title: "Review OpenCode changes"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -167,7 +167,10 @@ jobs:
             echo "::error::Unexpected uncommitted changes on $BRANCH; refusing to overwrite them."
             exit 1
           fi
-          cp -- "$RUNNER_TEMP/$SCOPE.reference.json" "$REFERENCE"
+          # Keep Copilot's committed findings until the tracked upstream sources actually move.
+          if [ ! -f "$REFERENCE" ] || [ "$(jq -cS .sources "$REFERENCE")" != "$(jq -cS .sources "$RUNNER_TEMP/$SCOPE.reference.json")" ]; then
+            cp -- "$RUNNER_TEMP/$SCOPE.reference.json" "$REFERENCE"
+          fi
           git add -- "$REFERENCE"
           reference_updated=false
           if ! git diff --cached --quiet; then
@@ -204,14 +207,17 @@ jobs:
             echo "reference_updated=true" >> "$GITHUB_OUTPUT"
           fi
           git diff --name-only "$base" HEAD > "$RUNNER_TEMP/changed-files.txt"
+          head_sha=$(git rev-parse HEAD)
+          git log --reverse --format='%H%x1f%B%x1e' "$base..HEAD" > "$RUNNER_TEMP/branch-commits.txt"
           node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" \
-            body "$SCOPE" "$RUNNER_TEMP/drift-report.txt" "$RUNNER_TEMP/changed-files.txt" "$RUNNER_TEMP/pr-body.md"
+            body "$SCOPE" "$RUNNER_TEMP/drift-report.txt" "$RUNNER_TEMP/changed-files.txt" \
+            "$RUNNER_TEMP/branch-commits.txt" "$head_sha" "$REFERENCE" "$RUNNER_TEMP/pr-body.md"
           pr_number=$(gh pr list --repo "$REPOSITORY" --state open --head "$BRANCH" --json number --jq '.[0].number // empty')
           if [ -n "$pr_number" ]; then
             gh api "/repos/$REPOSITORY/pulls/$pr_number" --jq '.body // ""' > "$RUNNER_TEMP/pr-body-previous.md"
             # Retain the prior successful marker during report refresh; never mark a new head before POST.
             node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" \
-              preserve-task "$RUNNER_TEMP/pr-body.md" "$RUNNER_TEMP/pr-body-previous.md"
+              preserve "$RUNNER_TEMP/pr-body.md" "$RUNNER_TEMP/pr-body-previous.md" "$head_sha"
             jq -n --rawfile body "$RUNNER_TEMP/pr-body.md" '{body: $body}' > "$RUNNER_TEMP/pr-body.json"
             gh api --method PATCH "/repos/$REPOSITORY/pulls/$pr_number" --input "$RUNNER_TEMP/pr-body.json" > /dev/null
             echo "Updated PR #$pr_number for $BRANCH."
@@ -255,6 +261,7 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           PR_NUMBER: ${{ steps.publish.outputs.pr_number }}
           BRANCH: ${{ matrix.branch }}
+          REFERENCE: ${{ matrix.reference }}
         run: |
           set -euo pipefail
           COMMENT_TOKEN="${COPILOT_BOT_TOKEN:-$GITHUB_TOKEN}"
@@ -273,6 +280,12 @@ jobs:
             --jq '.body // ""' > "$RUNNER_TEMP/pr-body-before-task.md"
           if [ "$(node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" task-status "$head_sha" "$RUNNER_TEMP/pr-body-before-task.md")" = true ]; then
             echo "::notice::Copilot Agent Task was already requested for PR #$PR_NUMBER at $head_sha; skipping."
+            exit 0
+          fi
+          gh api -H "Accept: application/vnd.github.raw+json" \
+            "/repos/$REPOSITORY/contents/$REFERENCE?ref=$head_sha" > "$RUNNER_TEMP/task-reference.json"
+          if [ "$(node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" findings "$RUNNER_TEMP/task-reference.json")" = true ]; then
+            echo "::notice::Copilot findings for these upstream versions are already committed; skipping a repeat audit."
             exit 0
           fi
           node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" \

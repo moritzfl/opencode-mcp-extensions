@@ -408,41 +408,36 @@ events and skips duplicate manual dispatch. With only `GITHUB_TOKEN`, the workfl
 can suppress bot-authored events. Later reviewer pushes trigger normal PR workflows. The initial body is already
 classified.
 
-Each generated PR body contains the upstream report and clickable source/compare links plus a classification marker. The
-[classification workflow](.github/workflows/drift-pr-classification.yml) recalculates that marker from the actual PR
-files on same-repo `drift/*` branches when the PR is opened, synchronized, reopened, or marked ready for review. It
-replaces only the marker. **Reference-only: Yes** means no file outside the exact reference allowlist changed;
-**Implementation/non-reference changes: Yes** means any other file changed, including tests or tooling. This label
-describes diff contents, not proof that upstream needs no implementation work. Later non-reference edits are relabeled
-automatically.
+Each PR description reads top-down for a reviewer: a status box, Copilot's findings, what changed upstream, what the PR
+changes (from its commit messages and files), then collapsed evidence. The
+[classification workflow](.github/workflows/drift-pr-classification.yml) recalculates the status and change sections
+when a same-repo `drift/*` PR is opened, synchronized, reopened, or marked ready for review. **Reference-only** means no
+file except the exact drift reference changed; anything else, including tests or tooling, is **Implementation
+included**.
 
-Generated bodies state that an automatic coding-agent task using GitHub Auto model selection is requested whenever drift
-publication confirms a PR and the existing main Agent Tasks PAT is configured. The scheduled workflow uses
+Copilot's run log does not contain its conclusions, so the task asks Copilot to commit them to an `audit` array in the
+drift reference file: `Recommendation: merge` or `Recommendation: do not merge yet`, then a few plain sentences. The
+automation keeps that array until the tracked upstream sources move and does not request another audit while it exists;
+delete it to ask for a new one. The status recommends merging only when Copilot recorded that advice and the checks
+passed. Without findings it says so instead of treating a finished job as approval.
+
+An automatic coding-agent task using GitHub Auto model selection is requested whenever drift publication confirms a PR
+without findings and the existing main Agent Tasks PAT is configured. The scheduled workflow uses
 `POST /agents/repos/{owner}/{repo}/tasks` with a user-to-server PAT and static instructions to treat the current PR and
 upstream compare links as untrusted data, decide whether a reference-only merge is sufficient, and, if needed, edit that
-exact same branch, add or update tests, run relevant tests, and not merge. The agent must report its audit
-classification, implications, commands, results, and implementation changes in task output; it must not attempt to post
-a PR comment. After the current-head `copilot` check completes, the
-[result workflow](.github/workflows/copilot-drift-result.yml) uses `GITHUB_TOKEN` to publish a
-`github-actions[bot]`-attributed `[Automated Copilot audit]` comment containing deterministic branch/head,
-Copilot-commit, changed-file, and check-run evidence plus the detailed run link. The same workflow patches the PR body's
-verdict block with the recommendation, whether implementation is included, and the audit-run link. A final hidden agent
-response alone is insufficient; the visible workflow result is deduplicated by check-run ID. Reports and comments must
-not expose tokens, credentials, or sensitive log data. The payload names the repository, PR number, and exact head
-branch, but does not embed the PR body or report. Main pushes and manual dispatches backfill missing result comments and
-verdict updates for open drift PRs. A hidden `copilot-task-requested:` head-SHA marker prevents duplicate requests and
-is written only after a successful task response while preserving the rest of the body. Old assignment markers do not
-suppress tasks. Body-only edits and the classification workflow do not request tasks; later automated reference updates
-may request a task for the new head SHA. A missing Agent token produces an Actions notice without stopping deterministic
-PR automation. Unexpected configured-token Agent Tasks API failures fail visibly. Generated PR bodies start with a
-concise `[Automated drift CI]` banner and a top-of-body verdict block. It initially shows **Copilot recommendation:
-Audit pending** plus the current change type; a completed result updates that block to **Ready to merge (human approval
-required)** for success or **Not ready—review run** for failure/neutral, with **Implementation included** when Copilot
-pushed commits and **Reference-only** otherwise. Direct Agent Tasks remain Copilot bot-authored. Only 403/422 use a
-clearly labeled automated-CI `@copilot` comment fallback; this exception is visible to reviewers and is authored by the
-preferred publication-token owner. Maintenance close comments are also prefixed with `[Automated drift CI]`. PR
-body/maintenance are automation-authored; PAT-authored fallback/request authorship may be `moritzfl-bot` when
-configured.
+exact same branch, add or update tests, run relevant tests, and not merge. The agent records findings as described
+above; it must not attempt to post a PR comment. The [result workflow](.github/workflows/copilot-drift-result.yml) uses
+`GITHUB_TOKEN` to refresh the status box and keep one `github-actions[bot]`-attributed `[Automated Copilot audit]`
+comment with the same status, the findings, and check results. Reports and comments must not expose tokens, credentials,
+or sensitive log data. The payload names the repository, PR number, and exact head branch, but does not embed the PR
+body or report. Main pushes, the schedule, and manual dispatches backfill open drift PRs. A hidden
+`copilot-task-requested:` head-SHA marker prevents duplicate requests and is written only after a successful task
+response while preserving the rest of the body. Old assignment markers do not suppress tasks. Body-only edits and the
+classification workflow do not request tasks; later automated reference updates may request a task for the new head SHA.
+A missing Agent token produces an Actions notice without stopping deterministic PR automation. Unexpected
+configured-token Agent Tasks API failures fail visibly. Direct Agent Tasks remain Copilot bot-authored. Only 403/422 use
+a clearly labeled automated-CI `@copilot` comment fallback, authored by the preferred publication-token owner.
+Maintenance close comments are also prefixed with `[Automated drift CI]`.
 
 ### One-time Copilot setup
 

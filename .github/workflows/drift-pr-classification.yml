@@ -32,11 +32,12 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
           case "$HEAD_REF" in
-            drift/mcp-spec) scope=spec ;;
-            drift/opencode-source) scope=opencode ;;
+            drift/mcp-spec) scope=spec; reference=drift/spec.json ;;
+            drift/opencode-source) scope=opencode; reference=drift/opencode.json ;;
             *)
               echo "No reference allowlist is configured for $HEAD_REF; leaving its PR body unchanged."
               exit 0
@@ -48,7 +49,12 @@ jobs:
             echo "GitHub returned no changed files; leaving the PR body unchanged."
             exit 1
           fi
+          gh api --paginate "repos/$REPOSITORY/pulls/$PR_NUMBER/commits?per_page=100" \
+            --jq '.[] | "\(.sha)\u001f\(.commit.message)\u001e"' > "$RUNNER_TEMP/branch-commits.txt"
+          gh api -H "Accept: application/vnd.github.raw+json" \
+            "repos/$REPOSITORY/contents/$reference?ref=$HEAD_SHA" > "$RUNNER_TEMP/head-reference.json"
           gh pr view "$PR_NUMBER" --repo "$REPOSITORY" --json body --jq '.body' > "$RUNNER_TEMP/pr-body.md"
           node --experimental-strip-types scripts/drift-pr.ts \
-            classify "$scope" "$RUNNER_TEMP/changed-files.txt" "$RUNNER_TEMP/pr-body.md"
+            classify "$scope" "$RUNNER_TEMP/changed-files.txt" "$RUNNER_TEMP/branch-commits.txt" \
+            "$HEAD_SHA" "$RUNNER_TEMP/head-reference.json" "$RUNNER_TEMP/pr-body.md"
           gh pr edit "$PR_NUMBER" --repo "$REPOSITORY" --body-file "$RUNNER_TEMP/pr-body.md"

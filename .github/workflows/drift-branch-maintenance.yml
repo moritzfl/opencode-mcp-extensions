@@ -143,10 +143,13 @@ jobs:
           fi
 
           git diff --name-only "origin/main...$final_sha" > "$RUNNER_TEMP/drift-files.txt"
-          # Build with the trusted helper from main, then preserve the prior task markers.
+          git log --reverse --format='%H%x1f%B%x1e' "origin/main..$final_sha" > "$RUNNER_TEMP/branch-commits.txt"
+          # Build with the trusted helper from main, then preserve task markers and any status for this head.
           git show origin/main:scripts/drift-pr.ts > "$RUNNER_TEMP/drift-pr.ts"
+          git show "$final_sha:$REFERENCE" > "$RUNNER_TEMP/head-reference.json"
           node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" \
-            body "$SCOPE" "$RUNNER_TEMP/main-drift-report.txt" "$RUNNER_TEMP/drift-files.txt" "$RUNNER_TEMP/pr-body.md"
+            body "$SCOPE" "$RUNNER_TEMP/main-drift-report.txt" "$RUNNER_TEMP/drift-files.txt" \
+            "$RUNNER_TEMP/branch-commits.txt" "$final_sha" "$RUNNER_TEMP/head-reference.json" "$RUNNER_TEMP/pr-body.md"
           gh api "/repos/$REPOSITORY/pulls/$pr_number" > "$RUNNER_TEMP/pr-state.json"
           pr_state="$(jq -r '.state | ascii_upcase' "$RUNNER_TEMP/pr-state.json")"
           head_ref="$(jq -r .head.ref "$RUNNER_TEMP/pr-state.json")"
@@ -158,7 +161,7 @@ jobs:
           # Remove only the newline jq adds after the raw JSON field.
           perl -0pi -e 's/\n\z//' "$RUNNER_TEMP/pr-body-previous.md"
           node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" \
-            preserve-task "$RUNNER_TEMP/pr-body.md" "$RUNNER_TEMP/pr-body-previous.md"
+            preserve "$RUNNER_TEMP/pr-body.md" "$RUNNER_TEMP/pr-body-previous.md" "$final_sha"
           if ! cmp -s "$RUNNER_TEMP/pr-body.md" "$RUNNER_TEMP/pr-body-previous.md"; then
             jq -n --rawfile body "$RUNNER_TEMP/pr-body.md" '{body: $body}' > "$RUNNER_TEMP/pr-body.json"
             gh api --method PATCH "/repos/$REPOSITORY/pulls/$pr_number" --input "$RUNNER_TEMP/pr-body.json" > /dev/null
@@ -204,6 +207,10 @@ jobs:
           perl -0pi -e 's/\n\z//' "$RUNNER_TEMP/pr-body-before-audit.md"
           if [[ "$(node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" task-status "$head_sha" "$RUNNER_TEMP/pr-body-before-audit.md")" == true ]]; then
             echo "::notice::Copilot audit task already requested for PR #$PR_NUMBER at $head_sha; skipping."
+            exit 0
+          fi
+          if [[ "$(node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" findings "$RUNNER_TEMP/head-reference.json")" == true ]]; then
+            echo "::notice::Copilot findings for these upstream versions are already committed; skipping a repeat audit."
             exit 0
           fi
           node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" \

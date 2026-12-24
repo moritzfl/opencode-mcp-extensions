@@ -18,6 +18,9 @@ export const scopes = {
 } as const
 
 export const mandatoryDeliveryInstructions =
+  'Record your findings for the human reviewer in a top-level "audit" array of the drift reference file (drift/spec.json or drift/opencode.json), and commit it even when no code changes are needed: it is the only part of your audit that reviewers see. ' +
+  'The first string is exactly "Recommendation: merge" or "Recommendation: do not merge yet". Follow it with one to four short plain-language sentences: what matters for this plugin, what you changed or why nothing needed changing, and what a human should still verify. ' +
+  "If you commit implementation changes, reviewers read your commit messages in the PR description: state the outcome in a plain-language subject and explain why it was needed in one to three sentences in the message body. " +
   "Delivery contract: complete the substantive audit and report its classification, implications, exact format/typecheck/test commands and results, and any implementation changes in the task output. " +
   "Do not attempt to publish a PR comment with gh or another API; the repository workflow publishes a github-actions[bot]-attributed [Automated Copilot audit] result after the Copilot check completes. " +
   "That visible workflow comment contains deterministic repository evidence and a link to the completed Copilot run; a final hidden agent response alone is insufficient delivery, including for reference-only audits. Never include token, credential, or sensitive log contents."
@@ -68,118 +71,290 @@ function endMarker(scope: Scope) {
 
 const verdictBeginMarker = "<!-- DRIFT-VERDICT:BEGIN -->"
 const verdictEndMarker = "<!-- DRIFT-VERDICT:END -->"
+export const resultMarker = "<!-- automated-copilot-result -->"
 
-export type CopilotConclusion = "success" | "failure" | "neutral"
-
-function conclusion(value: string): CopilotConclusion {
-  if (value !== "success" && value !== "failure" && value !== "neutral") {
-    throw new Error(`Unsupported Copilot conclusion: ${value}`)
-  }
-  return value
+export type Check = {
+  id: number
+  name: string
+  status: string
+  conclusion?: string | null
+  details_url?: string | null
+  html_url?: string | null
 }
+export type Commit = { sha: string; message: string }
 
 function inlineCode(value: string) {
-  return `\`${value.replaceAll("`", "\\`")}\``
+  const clean = value.replace(/\s+/g, " ").trim()
+  const longest = Math.max(0, ...[...clean.matchAll(/`+/g)].map(([ticks]) => ticks.length))
+  if (!longest) return `\`${clean}\``
+  const fence = "`".repeat(longest + 1)
+  return `${fence} ${clean} ${fence}`
 }
 
-export function copilotChangeType(implementationCommits: number) {
-  if (!Number.isSafeInteger(implementationCommits) || implementationCommits < 0) {
-    throw new Error("Expected a non-negative Copilot implementation commit count.")
+function codeBlock(text: string) {
+  const longest = Math.max(2, ...[...text.matchAll(/`+/g)].map(([ticks]) => ticks.length))
+  const fence = "`".repeat(longest + 1)
+  return `${fence}text\n${text}\n${fence}`
+}
+
+function details(summary: string, content: string) {
+  return `<details>\n<summary>${summary}</summary>\n\n${content}\n\n</details>`
+}
+
+/** Render commit text as prose: no markup, mentions, or issue links from untrusted sources. */
+function plainText(value: string, limit = 160) {
+  const clean = value
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+  const short = clean.length > limit ? `${clean.slice(0, limit - 1).trimEnd()}…` : clean
+  return short
+    .replace(/&/g, "&amp;")
+    .replace(/[\\`*_[\]<>|~]/g, "\\$&")
+    .replace(/[@#]/g, "$&\u200b")
+    .replace(/:\/\//g, ":\u200b//")
+    .replace(/\bGH-/gi, "GH\u200b-")
+}
+
+function readableSubject(subject: string) {
+  const text = subject.replace(/\s*\(#\d+\)\s*$/, "")
+  const conventional = /^[a-z]+(?:\([^)]*\))?(!)?:\s*(.+)$/i.exec(text)
+  const outcome = conventional?.[2] ?? text
+  return plainText(`${conventional?.[1] ? "Breaking: " : ""}${outcome.charAt(0).toUpperCase()}${outcome.slice(1)}`)
+}
+
+function plural(count: number, noun: string) {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`
+}
+
+function limited(items: readonly string[], limit: number) {
+  return items.length > limit ? [...items.slice(0, limit), `- …and ${items.length - limit} more`] : [...items]
+}
+
+export function changeType(scope: Scope, files: readonly string[]) {
+  return files.every((file) => file === scopes[scope].reference) ? "Reference-only" : "Implementation included"
+}
+
+function checkLink(check: Check) {
+  const url = check.details_url || check.html_url
+  const name = plainText(check.name, 80)
+  return url && /^https:\/\/[^\s()<>]+$/.test(url) ? `[${name}](${url})` : name
+}
+
+/** Copilot's own check is reported separately; reruns replace older runs of the same check. */
+function verificationChecks(checks: readonly Check[]) {
+  const latest = new Map<string, Check>()
+  for (const check of [...checks].sort((a, b) => a.id - b.id)) latest.set(check.name, check)
+  latest.delete("copilot")
+  latest.delete("classify")
+  return [...latest.values()].sort((a, b) => a.name.localeCompare(b.name))
+}
+
+function checkState(check: Check) {
+  if (check.status !== "completed") return "running"
+  return ["success", "neutral", "skipped"].includes(check.conclusion ?? "") ? "passed" : "failed"
+}
+
+/** Findings Copilot committed to the reference file. Automation drops them when upstream moves again. */
+export function parseFindings(reference: string): string[] {
+  const audit: unknown = JSON.parse(reference).audit
+  return Array.isArray(audit) ? audit.filter((line): line is string => typeof line === "string" && !!line.trim()) : []
+}
+
+const recommendation = /^recommendation:\s*(do not merge yet|merge)\b/i
+
+function reviewStatus(findings: readonly string[], copilot: Check | undefined, checks: readonly Check[]) {
+  const verification = verificationChecks(checks)
+  const failed = verification.filter((check) => checkState(check) === "failed")
+  const running = verification.filter((check) => checkState(check) === "running")
+  const advice = recommendation.exec(findings[0] ?? "")?.[1].toLowerCase()
+  if (failed.length) {
+    return {
+      alert: "CAUTION",
+      title: `Not ready: ${plural(failed.length, "check")} failed`,
+      text: `Look at ${failed.slice(0, 5).map(checkLink).join(", ")}${failed.length > 5 ? `, and ${failed.length - 5} more` : ""}.`,
+    }
   }
-  return implementationCommits > 0 ? "Implementation included" : "Reference-only"
+  if (copilot?.status === "completed" && copilot.conclusion !== "success") {
+    return {
+      alert: "WARNING",
+      title: "Not ready: Copilot's audit did not finish",
+      text: `Open ${checkLink({ ...copilot, name: "the audit run" })} to see why, then rerun it or review the upstream changes yourself.`,
+    }
+  }
+  if (advice === "do not merge yet") {
+    return { alert: "CAUTION", title: "Copilot advises not to merge yet", text: "Its findings below explain why." }
+  }
+  const auditing = copilot ? copilot.status !== "completed" : !findings.length
+  if (auditing) {
+    return {
+      alert: "NOTE",
+      title: "Audit pending: nothing to do yet",
+      text: "Copilot is checking whether these upstream changes need code changes here. This status updates automatically.",
+    }
+  }
+  if (running.length || !verification.length) {
+    return {
+      alert: "NOTE",
+      title: "Checks pending: nothing to do yet",
+      text: running.length
+        ? `${plural(running.length, "check")} still running.`
+        : "No check results are available yet.",
+    }
+  }
+  const passed = verification.length === 1 ? "The check" : `All ${verification.length} checks`
+  if (!findings.length) {
+    return {
+      alert: "IMPORTANT",
+      title: "Your judgement needed: Copilot left no findings",
+      text: `${passed} passed, but that does not show whether this plugin needs changes. Review the upstream changes below before merging.`,
+    }
+  }
+  return {
+    alert: "TIP",
+    title: advice ? "Copilot recommends merging: your approval is needed" : "Ready for your review",
+    text: `${passed} passed. Read the findings below, then decide whether to merge.`,
+  }
 }
 
-export function copilotVerdict(result: CopilotConclusion | undefined, implementationCommits: number, headSha?: string) {
-  if (headSha) fullHeadSha(headSha)
-  const recommendation =
-    result === undefined
-      ? "Audit pending"
-      : result === "success"
-        ? "Ready to merge (human approval required)"
-        : "Not ready—review run"
-  return `- **Copilot recommendation:** ${recommendation}\n- **Change type:** ${copilotChangeType(implementationCommits)}`
+const kindLabels: Record<string, string> = {
+  "Code and configuration": "code",
+  Tests: "tests",
+  Documentation: "documentation",
+  "Automation and tooling": "tooling",
 }
 
-function auditRunLink(detailsUrl: string, headSha?: string) {
-  if (!detailsUrl) return ""
-  const parsed = new URL(detailsUrl)
-  if (parsed.protocol !== "https:") throw new Error("Expected an HTTPS Copilot run URL.")
-  const head = headSha ? ` at ${inlineCode(fullHeadSha(headSha).slice(0, 12))}` : ""
-  return `\n- **Audit run:** [View results](${parsed.href})${head}`
+function changeSummary(scope: Scope, files: readonly string[]) {
+  if (changeType(scope, files) === "Reference-only") return "Reference-only: no code changes"
+  const { reference } = scopes[scope]
+  const kinds = new Set<string>(files.filter((file) => file !== reference).map((file) => fileKind(file, reference)))
+  const labels = Object.entries(kindLabels).flatMap(([kind, label]) => (kinds.has(kind) ? [label] : []))
+  return `Implementation included: changes ${labels.join(", ")}`
+}
+
+export function renderStatus(
+  scope: Scope,
+  files: readonly string[],
+  findings: readonly string[] = [],
+  headSha?: string,
+  copilot?: Check,
+  checks: readonly Check[] = [],
+) {
+  const status = reviewStatus(findings, copilot, checks)
+  const run = copilot ? ` · ${checkLink({ ...copilot, name: "Audit run" })}` : ""
+  const commit = headSha ? ` · Commit ${fullHeadSha(headSha).slice(0, 12)}` : ""
+  const alert = `> [!${status.alert}]\n> **${status.title}**\n>\n> ${status.text}\n>\n> ${changeSummary(scope, files)}${commit}${run}`
+  const notes = findings.filter((line, index) => index > 0 || !recommendation.test(line))
+  if (!notes.length) return alert
+  return `${alert}\n\n## Copilot's findings\n\n${limited(
+    notes.map((line) => `- ${plainText(line, 400)}`),
+    6,
+  ).join("\n")}`
+}
+
+function verdictHeadMarker(headSha: string) {
+  return `<!-- DRIFT-VERDICT-HEAD:${fullHeadSha(headSha)} -->`
 }
 
 export function renderReviewVerdict(
-  result?: CopilotConclusion,
-  implementationCommits = 0,
+  scope: Scope,
+  files: readonly string[],
   headSha?: string,
-  detailsUrl = "",
+  copilot?: Check,
+  checks: readonly Check[] = [],
+  findings: readonly string[] = [],
 ) {
-  return `${verdictBeginMarker}\n${copilotVerdict(result, implementationCommits, headSha)}${
-    result ? auditRunLink(detailsUrl, headSha) : ""
-  }\n${verdictEndMarker}`
+  return `${verdictBeginMarker}\n${headSha ? `${verdictHeadMarker(headSha)}\n` : ""}\n${renderStatus(scope, files, findings, headSha, copilot, checks)}\n\n${verdictEndMarker}`
 }
 
-export function replaceReviewVerdict(
-  body: string,
-  result: CopilotConclusion,
-  implementationCommits: number,
-  headSha: string,
-  detailsUrl = "",
-) {
-  const replacement = renderReviewVerdict(result, implementationCommits, headSha, detailsUrl)
-  const start = body.indexOf(verdictBeginMarker)
-  if (start < 0) {
-    const heading = body.indexOf("\n\n## Upstream drift:")
-    if (heading < 0) throw new Error("Missing drift verdict marker.")
-    return `${body.slice(0, heading)}\n\n${replacement}${body.slice(heading)}`
-  }
-  const finish = body.indexOf(verdictEndMarker, start + verdictBeginMarker.length)
-  if (finish < 0) throw new Error("Unclosed drift verdict marker.")
-  if (
-    body.indexOf(verdictBeginMarker, start + verdictBeginMarker.length) >= 0 ||
-    body.indexOf(verdictEndMarker, finish + verdictEndMarker.length) >= 0
-  ) {
-    throw new Error("Duplicate drift verdict markers.")
-  }
-  return body.slice(0, start) + replacement + body.slice(finish + verdictEndMarker.length)
-}
-
-export function renderClassification(scope: Scope, files: readonly string[]) {
-  const { reference } = scopes[scope]
-  const outside = [...new Set(files.filter((file) => file !== reference))]
-  const referenceOnly = outside.length === 0
-  const lines = [
-    beginMarker(scope),
-    referenceOnly
-      ? `- **Reference-only:** **Yes** — every changed file is inside the exact reference allowlist (${inlineCode(reference)}).`
-      : `- **Reference-only:** **No** — files outside the exact reference allowlist (${inlineCode(reference)}) changed: ${outside.map(inlineCode).join(", ")}.`,
-    referenceOnly
-      ? `- **Implementation/non-reference changes:** **No** — no tests, tooling, production code, or other files outside that allowlist changed.`
-      : `- **Implementation/non-reference changes:** **Yes** — at least one file outside that allowlist changed; tests and tooling count as non-reference.`,
-    `Reference-only means no files outside ${inlineCode(reference)}; any other file means implementation/non-reference changes. It describes diff contents, not proof that upstream needs no implementation work.`,
-    endMarker(scope),
-  ]
-  return lines.join("\n")
-}
-
-export function replaceClassification(body: string, scope: Scope, files: readonly string[]) {
-  const begin = beginMarker(scope)
-  const end = endMarker(scope)
+function markedBlock(body: string, begin: string, end: string, label: string) {
   const start = body.indexOf(begin)
-  if (start < 0) throw new Error(`Missing ${scope} classification marker.`)
+  if (start < 0) throw new Error(`Missing ${label} marker.`)
   const finish = body.indexOf(end, start + begin.length)
-  if (finish < 0) throw new Error(`Unclosed ${scope} classification marker.`)
+  if (finish < 0) throw new Error(`Unclosed ${label} marker.`)
   if (body.indexOf(begin, start + begin.length) >= 0 || body.indexOf(end, finish + end.length) >= 0) {
-    throw new Error(`Duplicate ${scope} classification markers.`)
+    throw new Error(`Duplicate ${label} markers.`)
   }
-  return body.slice(0, start) + renderClassification(scope, files) + body.slice(finish + end.length)
+  return { start, finish: finish + end.length }
 }
 
-function upstreamLinks(report: string) {
-  const links = [...report.matchAll(/https:\/\/github\.com\/[^\s<>]+/g)].map((match) =>
-    match[0].replace(/[.,;:)]+$/, ""),
-  )
-  return [...new Set(links)]
+export function replaceReviewVerdict(body: string, replacement: string) {
+  const { start, finish } = markedBlock(body, verdictBeginMarker, verdictEndMarker, "drift verdict")
+  return body.slice(0, start) + replacement + body.slice(finish)
+}
+
+/** A status describes one commit. Keep it across body refreshes, but never carry it to a new head. */
+export function preserveReviewVerdict(body: string, previousBody: string, headSha: string) {
+  if (!previousBody.includes(verdictBeginMarker) || !body.includes(verdictBeginMarker)) return body
+  const { start, finish } = markedBlock(previousBody, verdictBeginMarker, verdictEndMarker, "drift verdict")
+  const previous = previousBody.slice(start, finish)
+  return previous.includes(verdictHeadMarker(headSha)) ? replaceReviewVerdict(body, previous) : body
+}
+
+export function renderResultComment(
+  scope: Scope,
+  files: readonly string[],
+  headSha: string,
+  copilot: Check | undefined,
+  checks: readonly Check[],
+  findings: readonly string[] = [],
+) {
+  const verification = verificationChecks(checks)
+  const list = verification.map((check) => {
+    const state = checkState(check)
+    return `- ${state === "passed" ? "✅" : state === "failed" ? "❌" : "⏳"} ${checkLink(check)}: ${plainText(check.conclusion ?? check.status)}`
+  })
+  return [
+    "**[Automated Copilot audit]**",
+    renderStatus(scope, files, findings, headSha, copilot, checks),
+    "The PR description shows what changed upstream and in this PR.",
+    ...(list.length ? [details(plural(list.length, "check"), limited(list, 30).join("\n"))] : []),
+    resultMarker,
+  ].join("\n\n")
+}
+
+function fileKind(file: string, reference: string) {
+  if (file === reference) return "Tracking record"
+  if (/(?:^|\/)(?:tests?|__tests__)\/|\.(?:test|spec)\.[^/]+$/.test(file)) return "Tests"
+  if (/^docs\/|\.mdx?$/.test(file)) return "Documentation"
+  if (/^(?:\.github|scripts)\//.test(file)) return "Automation and tooling"
+  return "Code and configuration"
+}
+
+function commitBullet(commit: Commit) {
+  const [subject = "", ...rest] = commit.message.trim().split(/\r?\n/)
+  const explanation = rest.filter((line) => !/^[A-Za-z-]+-by:/i.test(line)).join(" ")
+  return `- **${readableSubject(subject)}** (${commit.sha.slice(0, 7)})${explanation.trim() ? `\n  ${plainText(explanation, 400)}` : ""}`
+}
+
+export function renderClassification(scope: Scope, files: readonly string[], commits: readonly Commit[] = []) {
+  const { reference } = scopes[scope]
+  const unique = [...new Set(files)]
+  const work = commits.filter((commit) => !/^chore\(drift\): update \w+ reference$/m.test(commit.message))
+  const kinds = ["Code and configuration", "Tests", "Documentation", "Automation and tooling", "Tracking record"]
+  const groups = kinds.flatMap((kind) => {
+    const matches = unique.filter((file) => fileKind(file, reference) === kind)
+    if (!matches.length) return []
+    const more = matches.length > 8 ? `, and ${matches.length - 8} more` : ""
+    return [`- **${kind}:** ${matches.slice(0, 8).map(inlineCode).join(", ")}${more}`]
+  })
+  const content =
+    changeType(scope, unique) === "Reference-only"
+      ? [
+          `Only the tracking record (${inlineCode(reference)}) changed. It stores the upstream versions this repository was last compared with. No code, tests, or documentation changed.`,
+        ]
+      : [...(work.length ? [limited(work.map(commitBullet), 10).join("\n")] : []), `**Files**\n\n${groups.join("\n")}`]
+  return [beginMarker(scope), "## What this PR changes", ...content, endMarker(scope)].join("\n\n")
+}
+
+export function replaceClassification(
+  body: string,
+  scope: Scope,
+  files: readonly string[],
+  commits: readonly Commit[] = [],
+) {
+  const { start, finish } = markedBlock(body, beginMarker(scope), endMarker(scope), `${scope} classification`)
+  return body.slice(0, start) + renderClassification(scope, files, commits) + body.slice(finish)
 }
 
 const auditBegin = "--- AUDIT PACK ---"
@@ -197,113 +372,146 @@ function splitAudit(report: string) {
   }
 }
 
-function boundedText(text: string, limit: number, fallback: string) {
-  const clean = text.trim()
-  return (clean || fallback).length > limit
-    ? `${clean.slice(0, limit)}\n... truncated; full output is in the workflow log.`
-    : clean || fallback
+function boundedText(text: string, limit: number) {
+  return text.length > limit ? `${text.slice(0, limit)}\n... truncated; full output is in the workflow log.` : text
 }
 
-function boundedReport(report: string) {
-  return boundedText(report, 12_000, "No report output.")
-}
+type Change = { mark: string; name: string; value?: string }
+type Source = { name: string; refs?: string; compare?: string; note?: string; changes: Change[] }
 
-function reportSummary(report: string) {
-  const lines = report.split(/\r?\n/)
-  const groups = new Map<string, { compare?: string; refs?: string; changes: string[] }>()
-  let current: string | undefined
-  for (const line of lines) {
-    const header = /^(OpenCode (?:development|release)|[^:]+) \(([^)]+)\): (https:\/\/github\.com\/[^\s]+)$/.exec(line)
+function reportSources(report: string) {
+  const sources: Source[] = []
+  const versions = new Map<string, string>()
+  let current: Source | undefined
+  for (const line of report.split("\n")) {
+    const version = /^([^:]+): (\S+) https:\/\/github\.com\/[^\s]+\/tree\/[a-f0-9]+$/.exec(line)
+    if (version) versions.set(version[1], version[2])
+    const header = /^(.+) \((.+ → .+)\): (https:\/\/github\.com\/[^\s()<>]+)$/.exec(line)
     if (header) {
-      current = header[1]
-      groups.set(current, { refs: header[2], compare: header[3], changes: [] })
+      current = { name: header[1], refs: header[2], compare: header[3], changes: [] }
+      sources.push(current)
       continue
     }
-    const change = /^\s{2,}[+~-]\s+(.+)$/.exec(line)?.[1]
-    if (change && current) groups.get(current)?.changes.push(change)
+    const membership = /^([+-]) ([^:]+): (?:new|removed) source (https:\/\/github\.com\/[^\s()<>]+)$/.exec(line)
+    if (membership) {
+      current = undefined
+      const note = `${membership[1] === "+" ? "Now tracked" : "No longer tracked"}: [upstream repository](${membership[3]}).`
+      sources.push({ name: membership[2], note, changes: [] })
+      continue
+    }
+    const change = /^\s{2}([+~-]) (.+?)(?: — (.*))?$/.exec(line)
+    if (change && current) current.changes.push({ mark: change[1], name: change[2], value: change[3] })
   }
-  return [...groups].map(([name, group]) => ({ name, ...group }))
+  const changed = new Set(sources.map((source) => source.name))
+  return { sources, unchanged: [...versions].filter(([name]) => !changed.has(name)) }
 }
 
-function compactList(items: readonly string[], limit = 8) {
-  if (!items.length) return "none parsed"
-  const shown = items.slice(0, limit)
-  return `${shown.map((item) => inlineCode(item.replace(/ — .*/, ""))).join(", ")}${
-    items.length > limit ? `, and ${items.length - limit} more` : ""
-  }`
+const verbs: Record<string, string> = { "+": "added", "-": "removed", "~": "changed" }
+
+function describeChange({ mark, name, value }: Change) {
+  const verb = verbs[mark]
+  const [before, after, ...extra] = value?.split(" → ") ?? []
+  const pair = mark === "~" && after !== undefined && !extra.length
+  const fact = /^(extension|method|MCP dependency|source reference): (.+)$/.exec(name)
+  if (fact?.[1] === "source reference") return `Code reference to ${inlineCode(fact[2])} ${verb}`
+  if (fact?.[1] === "method") return `Protocol method ${inlineCode(fact[2])} ${verb}`
+  if (fact?.[1] === "extension") {
+    const stages = pair ? [before.split(" | ")[0], after.split(" | ")[0]] : []
+    const stage = stages.length && stages[0] !== stages[1] ? `: ${plainText(stages[0])} → ${plainText(stages[1])}` : ""
+    return `${plainText(fact[2])} extension ${stage ? `stage changed${stage}` : verb}`
+  }
+  const label = fact?.[1] === "MCP dependency" ? `Dependency ${inlineCode(fact[2])}` : undefined
+  const flag = /^experimental\.(.+)$/.exec(name)
+  const subject =
+    label ?? (flag ? `Experimental flag ${inlineCode(flag[1])}` : value ? plainText(name) : inlineCode(name))
+  const text = `${subject.charAt(0).toUpperCase()}${subject.slice(1)} ${verb}`
+  return pair && !flag ? `${text}: ${inlineCode(before)} → ${inlineCode(after)}` : text
 }
 
-export function renderBody(scope: Scope, report: string, files: readonly string[]) {
-  const { reference, title, branch } = scopes[scope]
-  const links = upstreamLinks(report)
-  const summaries = reportSummary(report)
-  const sourceLines = summaries.length
-    ? summaries.map(
-        (source) =>
-          `- **${source.name}:** ${source.refs ?? "reference changed"}; ${source.changes.length} tracked file/fact change${source.changes.length === 1 ? "" : "s"} (${compactList(source.changes)}).${source.compare ? ` [Compare](${source.compare})` : ""}`,
-      )
-    : [
-        `- Upstream source: ${title}. The report did not expose a structured change list; inspect the links and collapsed details below.`,
-      ]
+function upstreamSubjects(audit: string, source: string) {
+  const start = audit.indexOf(`\n## ${source} (`)
+  if (start < 0) return []
+  const next = audit.indexOf("\n## ", start + 1)
+  const section = audit.slice(start, next < 0 ? undefined : next)
+  const block =
+    /\ntracked-path commit subjects \(max \d+\):\n([\s\S]*?)\ncommit subjects \(max/.exec(section)?.[1] ?? ""
+  return block.split("\n").flatMap((line) => /^[a-f0-9]{7,40} (.+)$/.exec(line)?.[1] ?? [])
+}
+
+function renderSource(source: Source, audit: string) {
+  if (source.note) return `### ${plainText(source.name)}\n\n${source.note}`
+  const [before, after] = source.refs?.split(" → ") ?? []
+  const refs = before && after && before !== after ? `: ${plainText(before)} → ${plainText(after)}` : ""
+  const facts = source.changes.filter(
+    (change) => change.value !== undefined && !change.name.startsWith("source reference: "),
+  )
+  const commits = upstreamSubjects(audit, source.name)
+  const subjects = commits.filter((subject) => !/^(?:chore|ci|docs|test|style|build)(?:\([^)]*\))?:/i.test(subject))
+  const maintenance = commits.length - subjects.length
+  const all = source.changes.map((change) => `- ${describeChange(change)}`)
+  const highlights = [
+    ...limited(
+      facts.map((change) => `- ${describeChange(change)}`),
+      8,
+    ),
+    ...limited(
+      subjects.map((subject) => `- ${readableSubject(subject)}`),
+      8,
+    ),
+    ...(maintenance ? [`- Plus ${plural(maintenance, "maintenance commit")}`] : []),
+  ]
+  return [
+    `### ${plainText(source.name)}${refs}`,
+    (highlights.length ? highlights : limited(all, 8)).join("\n"),
+    ...(source.compare ? [`[Compare upstream](${source.compare})`] : []),
+    ...(highlights.length || all.length > 8
+      ? [details(plural(all.length, "tracked change"), limited(all, 60).join("\n"))]
+      : []),
+  ].join("\n\n")
+}
+
+const intros = {
+  spec: "This automated PR tracks published MCP specifications that this plugin implements.",
+  opencode: "This automated PR tracks the parts of OpenCode that this plugin depends on.",
+} as const
+
+const howItWorks =
+  "[Automated drift CI] compares upstream with the last recorded versions and opens this PR when tracked parts change. " +
+  "Copilot audits it and may add code or tests to this branch, but nothing merges automatically. " +
+  "If the changes reach main another way, a reference-only PR closes itself. " +
+  "[Read more about drift automation](../blob/main/README.md#one-time-copilot-setup)."
+
+const maxBodyLength = 62_000
+
+export function renderBody(
+  scope: Scope,
+  report: string,
+  files: readonly string[],
+  commits: readonly Commit[] = [],
+  headSha?: string,
+  findings: readonly string[] = [],
+) {
   const split = splitAudit(report)
-  const reportText = boundedReport(split.report)
-  const auditText = boundedText(split.audit, 48_000, "")
-  const fence = reportText.includes("```") ? "````" : "```"
-  const auditFence = auditText.includes("```") ? "````" : "```"
-  return `> [Automated drift CI] Generated reference update; audit evidence and verification are automated.
-
-${renderReviewVerdict(undefined, files.every((file) => file === reference) ? 0 : 1)}
-
-## Upstream drift: ${title}
-
-### Summary
-
-${sourceLines.join("\n")}
-
-- **Automated local change:** updated ${inlineCode(reference)} only; no production code was ported by drift automation.
-- **Diff classification:** ${files.every((file) => file === reference) ? "reference-only" : "implementation/non-reference changes present"}.
-
-### Source links
-
-${links.length ? links.map((link) => `- <${link}>`).join("\n") : "No upstream links were present in the report."}
-
-### What needs review
-
-The reference bump is not approval. Review the compare, decide whether an implementation or test change is needed, and record deliberate divergences. The reviewer or Copilot should add implementation/tests on this PR branch when required; do not merge before that review.
-
-### Exact diff classification
-
-${renderClassification(scope, files)}
-
-### Upstream report
-
-<details>
-<summary>Show bounded drift report</summary>
-
-${fence}text
-${reportText}
-${fence}
-
-</details>
-${
-  auditText
-    ? `
-
-<details>
-<summary>Show local audit pack (untrusted source evidence)</summary>
-
-${auditFence}text
-${auditText}
-${auditFence}
-
-</details>`
-    : ""
-}
-
-### Copilot review
-
-Copilot reviews this PR on the same branch and publishes an [Automated Copilot audit] comment with findings, changed files, checks, and a run link. It may update implementation/tests but never merges. Obsolete reference-only PRs are closed automatically after main is aligned. See [drift automation docs](../blob/main/README.md#one-time-copilot-setup).
-`
+  const { sources, unchanged } = reportSources(split.report)
+  const quiet = unchanged.map(([name, ref]) => `${plainText(name)}${/\d/.test(ref) ? ` (${plainText(ref)})` : ""}`)
+  const sections = [
+    renderReviewVerdict(scope, files, headSha, undefined, [], findings),
+    `${intros[scope]} Merging marks the versions below as reviewed and includes any changes listed under “What this PR changes”.`,
+    "## What changed upstream",
+    ...(sources.length
+      ? sources.map((source) => renderSource(source, split.audit))
+      : ["No structured change list is available. See the raw drift report below."]),
+    ...(sources.length && quiet.length ? [`**No tracked changes:** ${quiet.join(", ")}`] : []),
+    renderClassification(scope, files, commits),
+    "## More detail",
+    details("How this PR works", howItWorks),
+    details("Raw drift report", codeBlock(boundedText(split.report, 12_000))),
+  ]
+  const body = sections.join("\n\n")
+  if (!split.audit) return `${body}\n`
+  const space = Math.max(0, maxBodyLength - body.length)
+  const evidence = codeBlock(boundedText(split.audit, space))
+  return `${body}\n\n${details("Source evidence used for the audit (untrusted upstream text)", evidence)}\n`
 }
 
 function fullHeadSha(value: string) {
@@ -402,31 +610,66 @@ async function changedFiles(file: string) {
   return (await readFile(file, "utf8")).split(/\r?\n/).filter((line) => line.length > 0)
 }
 
+/** Read records written as <sha> US <message> RS. */
+export function parseCommits(text: string): Commit[] {
+  return text.split("\x1e").flatMap((record) => {
+    const [sha, message] = record.trim().split("\x1f")
+    return sha && message ? [{ sha, message }] : []
+  })
+}
+
 async function main(args: string[]) {
   const [command, ...rest] = args
-  if (command === "body" && rest.length === 4) {
-    const [scopeValue, reportFile, filesFile, outputFile] = rest
+  if (command === "body" && rest.length === 7) {
+    const [scopeValue, reportFile, filesFile, commitsFile, headSha, referenceFile, outputFile] = rest
+    const findings = parseFindings(await readFile(referenceFile, "utf8"))
+    const [report, files, commits] = await Promise.all([
+      readFile(reportFile, "utf8"),
+      changedFiles(filesFile),
+      readFile(commitsFile, "utf8"),
+    ])
+    await writeFile(outputFile, renderBody(scope(scopeValue), report, files, parseCommits(commits), headSha, findings))
+    return
+  }
+  if (command === "classify" && rest.length === 6) {
+    const [scopeValue, filesFile, commitsFile, headSha, referenceFile, bodyFile] = rest
+    const findings = parseFindings(await readFile(referenceFile, "utf8"))
     const selected = scope(scopeValue)
-    const [report, files] = await Promise.all([readFile(reportFile, "utf8"), changedFiles(filesFile)])
-    await writeFile(outputFile, renderBody(selected, report, files))
+    const [files, commits, body] = await Promise.all([
+      changedFiles(filesFile),
+      readFile(commitsFile, "utf8"),
+      readFile(bodyFile, "utf8"),
+    ])
+    const classified = replaceClassification(body, selected, files, parseCommits(commits))
+    const pending = replaceReviewVerdict(
+      classified,
+      renderReviewVerdict(selected, files, headSha, undefined, [], findings),
+    )
+    await writeFile(bodyFile, preserveReviewVerdict(pending, body, headSha))
     return
   }
-  if (command === "classify" && rest.length === 3) {
-    const [scopeValue, filesFile, bodyFile] = rest
+  if (command === "findings" && rest.length === 1) {
+    console.log(parseFindings(await readFile(rest[0], "utf8")).length ? "true" : "false")
+    return
+  }
+  if (command === "result" && rest.length === 7) {
+    const [scopeValue, filesFile, headSha, checksFile, referenceFile, bodyFile, commentFile] = rest
+    const findings = parseFindings(await readFile(referenceFile, "utf8"))
     const selected = scope(scopeValue)
-    const [files, body] = await Promise.all([changedFiles(filesFile), readFile(bodyFile, "utf8")])
-    await writeFile(bodyFile, replaceClassification(body, selected, files))
-    return
-  }
-  if (command === "verdict-text" && rest.length === 3) {
-    const [headSha, result, countValue] = rest
-    console.log(copilotVerdict(conclusion(result), Number(countValue), headSha))
-    return
-  }
-  if (command === "verdict" && rest.length === 5) {
-    const [headSha, result, countValue, detailsUrl, bodyFile] = rest
-    const body = await readFile(bodyFile, "utf8")
-    await writeFile(bodyFile, replaceReviewVerdict(body, conclusion(result), Number(countValue), headSha, detailsUrl))
+    const [files, checksText, body] = await Promise.all([
+      changedFiles(filesFile),
+      readFile(checksFile, "utf8"),
+      readFile(bodyFile, "utf8"),
+    ])
+    const checks: Check[] = JSON.parse(checksText).check_runs
+    const copilot = checks.filter((check) => check.name === "copilot").sort((a, b) => b.id - a.id)[0]
+    await writeFile(
+      bodyFile,
+      replaceReviewVerdict(body, renderReviewVerdict(selected, files, headSha, copilot, checks, findings)),
+    )
+    if (copilot ? copilot.status === "completed" : findings.length) {
+      await writeFile(commentFile, renderResultComment(selected, files, headSha, copilot, checks, findings))
+    }
     return
   }
   if (command === "task-status" && rest.length === 2) {
@@ -451,10 +694,10 @@ async function main(args: string[]) {
     await writeFile(bodyFile, recordRebaseTask(body, headSha))
     return
   }
-  if (command === "preserve-task" && rest.length === 2) {
-    const [bodyFile, previousBodyFile] = rest
+  if (command === "preserve" && rest.length === 3) {
+    const [bodyFile, previousBodyFile, headSha] = rest
     const [body, previousBody] = await Promise.all([readFile(bodyFile, "utf8"), readFile(previousBodyFile, "utf8")])
-    await writeFile(bodyFile, preserveTaskMarker(body, previousBody))
+    await writeFile(bodyFile, preserveReviewVerdict(preserveTaskMarker(body, previousBody), previousBody, headSha))
     return
   }
   if (command === "task-payload" && rest.length === 4) {
@@ -487,13 +730,12 @@ async function main(args: string[]) {
     return
   }
   throw new Error(
-    "Usage: node --experimental-strip-types scripts/drift-pr.ts body <spec|opencode> <report> <files> <output>\n" +
-      "       node --experimental-strip-types scripts/drift-pr.ts classify <spec|opencode> <files> <body>\n" +
-      "       node --experimental-strip-types scripts/drift-pr.ts verdict-text <head-sha> <conclusion> <commit-count>\n" +
-      "       node --experimental-strip-types scripts/drift-pr.ts verdict <head-sha> <conclusion> <commit-count> <details-url> <body>\n" +
+    "Usage: node --experimental-strip-types scripts/drift-pr.ts body <spec|opencode> <report> <files> <commits> <head-sha> <reference> <output>\n" +
+      "       node --experimental-strip-types scripts/drift-pr.ts classify <spec|opencode> <files> <commits> <head-sha> <reference> <body>\n" +
+      "       node --experimental-strip-types scripts/drift-pr.ts result <spec|opencode> <files> <head-sha> <checks> <reference> <body> <comment>\n" +
       "       node --experimental-strip-types scripts/drift-pr.ts task-status <head-sha> <body>\n" +
       "       node --experimental-strip-types scripts/drift-pr.ts task-marker <head-sha> <body>\n" +
-      "       node --experimental-strip-types scripts/drift-pr.ts preserve-task <body> <previous-body>\n" +
+      "       node --experimental-strip-types scripts/drift-pr.ts preserve <body> <previous-body> <head-sha>\n" +
       "       node --experimental-strip-types scripts/drift-pr.ts task-payload <owner/repo> <pr-number> <head-ref> <output>\n" +
       "       node --experimental-strip-types scripts/drift-pr.ts task-comment-payload <owner/repo> <pr-number> <head-ref> <output>\n" +
       "       node --experimental-strip-types scripts/drift-pr.ts rebase-task-status <head-sha> <body>\n" +
