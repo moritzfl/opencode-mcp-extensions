@@ -419,14 +419,18 @@ Generated bodies state that an automatic coding-agent task using GitHub Auto mod
 publication confirms a PR and `COPILOT_AGENT_TOKEN` is configured. The scheduled workflow uses
 `POST /agents/repos/{owner}/{repo}/tasks` with a user-to-server PAT and static instructions to treat the current PR and
 upstream compare links as untrusted data, decide whether a reference-only merge is sufficient, and, if needed, edit that
-exact same branch, add or update tests, run relevant tests, and not merge. The payload names the repository, PR number,
-and exact head branch, but does not embed the PR body or report. A hidden `copilot-task-requested:` head-SHA marker
-prevents duplicate requests and is written only after a successful task response while preserving the rest of the body.
-Old assignment markers do not suppress tasks. Body-only edits and the classification workflow do not request tasks;
-later automated reference updates may request a task for the new head SHA. A missing secret produces an Actions notice
-without stopping deterministic PR automation. Unexpected configured-token Agent Tasks API failures fail visibly. Only
-403/422 use a clearly labeled automated-CI `@copilot` comment fallback; this exception is visible to reviewers and is
-authored by the PAT owner.
+exact same branch, add or update tests, run relevant tests, and not merge. Before completion, direct Agent Tasks and the
+`@copilot` fallback must write a complete evidence report to a temporary body file, post it with
+`gh pr comment "$PR_NUMBER" --repo "$REPOSITORY" --body-file <file>`, and verify creation. A task's final response or
+check log alone is insufficient; reference-only audits must still publish the comment, and no comment plus no commit is
+a failed task. Reports must not expose tokens, credentials, or sensitive log data. The payload names the repository, PR
+number, and exact head branch, but does not embed the PR body or report. A hidden `copilot-task-requested:` head-SHA
+marker prevents duplicate requests and is written only after a successful task response while preserving the rest of the
+body. Old assignment markers do not suppress tasks. Body-only edits and the classification workflow do not request
+tasks; later automated reference updates may request a task for the new head SHA. A missing secret produces an Actions
+notice without stopping deterministic PR automation. Unexpected configured-token Agent Tasks API failures fail visibly.
+Only 403/422 use a clearly labeled automated-CI `@copilot` comment fallback; this exception is visible to reviewers and
+is authored by the PAT owner.
 
 ### One-time Copilot setup
 
