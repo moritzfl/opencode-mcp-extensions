@@ -5,6 +5,9 @@ on:
     types: [completed]
   push:
     branches: [main]
+  workflow_run:
+    workflows: [CI]
+    types: [requested, completed]
   schedule:
     - cron: "*/10 * * * *"
   workflow_dispatch:
@@ -129,6 +132,14 @@ jobs:
             checks_file="$RUNNER_TEMP/copilot-drift-checks-$pr_number.json"
             gh api --paginate --slurp "/repos/$REPOSITORY/commits/$head_sha/check-runs?per_page=100" \
               | jq '{check_runs: [.[].check_runs[]]}' > "$checks_file"
+            # Runs waiting for approval have no check runs, so add them to the list.
+            gh run list --repo "$REPOSITORY" --branch "$head_ref" --limit 50 --json databaseId,headSha,conclusion,workflowName,url \
+              > "$RUNNER_TEMP/copilot-drift-workflow-runs-$pr_number.json"
+            jq --arg head "$head_sha" --slurpfile runs "$RUNNER_TEMP/copilot-drift-workflow-runs-$pr_number.json" \
+              '.check_runs += [$runs[0][] | select(.headSha == $head and .conclusion == "action_required")
+                | {id: .databaseId, name: .workflowName, status: "completed", conclusion, details_url: .url}]' \
+              "$checks_file" > "$checks_file.tmp"
+            mv "$checks_file.tmp" "$checks_file"
 
             current_file="$RUNNER_TEMP/copilot-drift-current-$pr_number.json"
             gh pr view "$pr_number" --repo "$REPOSITORY" --json state,body,headRefOid,headRefName \

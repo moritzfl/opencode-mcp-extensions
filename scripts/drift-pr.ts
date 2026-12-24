@@ -19,7 +19,8 @@ export const scopes = {
 
 export const mandatoryDeliveryInstructions =
   'Record your findings for the human reviewer in a top-level "audit" array of the drift reference file (drift/spec.json or drift/opencode.json), and commit it even when no code changes are needed: it is the only part of your audit that reviewers see. ' +
-  'The first string is exactly "Recommendation: merge" or "Recommendation: do not merge yet". Follow it with one to four short plain-language sentences: what matters for this plugin, what you changed or why nothing needed changing, and what a human should still verify. ' +
+  'The first string is exactly "Recommendation: merge" or "Recommendation: do not merge yet". For "do not merge yet", add one "Blocker: <what is wrong>. Fix: <what to do>. Details: <why, with evidence>." string per problem that makes merging wrong, and first fix every blocker you can fix yourself on this branch. ' +
+  'Start anything you could not check, but that does not block merging, with "Unverified: ". Add at most three more short plain-language sentences about what matters for this plugin and what you changed. ' +
   "If you commit implementation changes, reviewers read your commit messages in the PR description: state the outcome in a plain-language subject and explain why it was needed in one to three sentences in the message body. " +
   "Delivery contract: complete the substantive audit and report its classification, implications, exact format/typecheck/test commands and results, and any implementation changes in the task output. " +
   "Do not attempt to publish a PR comment with gh or another API; the repository workflow publishes a github-actions[bot]-attributed [Automated Copilot audit] result after the Copilot check completes. " +
@@ -163,58 +164,109 @@ export function parseFindings(reference: string): string[] {
 
 const recommendation = /^recommendation:\s*(do not merge yet|merge)\b/i
 
-function reviewStatus(findings: readonly string[], copilot: Check | undefined, checks: readonly Check[]) {
+const blockerPrefix = /^blocker:\s*/i
+const unverifiedPrefix = /^(?:unverified|not verified):\s*/i
+
+/** Everything that stops a merge, as one list the reader can work through. */
+function mergeBlockers(findings: readonly string[], copilot: Check | undefined, checks: readonly Check[]) {
+  const failed = verificationChecks(checks).filter(
+    (check) => checkState(check) === "failed" && check.conclusion !== "action_required",
+  )
+  const reasons = findings
+    .filter((note) => blockerPrefix.test(note))
+    .map((note) => {
+      const [what, ...rest] = note.replace(blockerPrefix, "").split(/\s*\b(?=(?:fix|details):)/i)
+      const part = (label: string) =>
+        rest
+          .find((text) => text.toLowerCase().startsWith(`${label}:`))
+          ?.slice(label.length + 1)
+          .trim()
+      const [fix, why] = [part("fix"), part("details")]
+      return [
+        `**${plainText(what, 200)}**`,
+        ...(fix ? [`Fix: ${plainText(fix, 300)}`] : []),
+        ...(why ? [details("Why", plainText(why, 1_000))] : []),
+      ].join("\n")
+    })
+  if (!reasons.length && recommendation.exec(findings[0] ?? "")?.[1].toLowerCase() === "do not merge yet") {
+    reasons.push("Copilot advises against merging. Its findings below say why.")
+  }
+  const unfinished = copilot?.status === "completed" && copilot.conclusion !== "success"
+  return [
+    ...reasons,
+    ...failed.slice(0, 5).map((check) => `**Check failed:** ${checkLink(check)}`),
+    ...(failed.length > 5 ? [`${failed.length - 5} more checks failed`] : []),
+    ...(unfinished
+      ? [`**Copilot's audit did not finish** (${checkLink({ ...copilot, name: "see why" })}). Rerun it.`]
+      : []),
+  ]
+}
+
+/** What is still running, or what is left for the reader to do. */
+function progress(findings: readonly string[], copilot: Check | undefined, checks: readonly Check[]) {
   const verification = verificationChecks(checks)
-  const failed = verification.filter((check) => checkState(check) === "failed")
   const running = verification.filter((check) => checkState(check) === "running")
-  const advice = recommendation.exec(findings[0] ?? "")?.[1].toLowerCase()
-  if (failed.length) {
-    return {
-      alert: "CAUTION",
-      title: `Not ready: ${plural(failed.length, "check")} failed`,
-      text: `Look at ${failed.slice(0, 5).map(checkLink).join(", ")}${failed.length > 5 ? `, and ${failed.length - 5} more` : ""}.`,
-    }
+  if (copilot && copilot.status !== "completed") {
+    return `⏳ **Copilot is still working** (${checkLink({ ...copilot, name: "follow" })})`
   }
-  if (copilot?.status === "completed" && copilot.conclusion !== "success") {
-    return {
-      alert: "WARNING",
-      title: "Not ready: Copilot's audit did not finish",
-      text: `Open ${checkLink({ ...copilot, name: "the audit run" })} to see why, then rerun it or review the upstream changes yourself.`,
-    }
-  }
-  if (advice === "do not merge yet") {
-    return { alert: "CAUTION", title: "Copilot advises not to merge yet", text: "Its findings below explain why." }
-  }
-  const auditing = copilot ? copilot.status !== "completed" : !findings.length
-  if (auditing) {
-    return {
-      alert: "NOTE",
-      title: "Audit pending: nothing to do yet",
-      text: "Copilot is checking whether these upstream changes need code changes here. This status updates automatically.",
-    }
-  }
-  if (running.length || !verification.length) {
-    return {
-      alert: "NOTE",
-      title: "Checks pending: nothing to do yet",
-      text: running.length
-        ? `${plural(running.length, "check")} still running.`
-        : "No check results are available yet.",
-    }
-  }
-  const passed = verification.length === 1 ? "The check" : `All ${verification.length} checks`
-  if (!findings.length) {
-    return {
-      alert: "IMPORTANT",
-      title: "Your judgement needed: Copilot left no findings",
-      text: `${passed} passed, but that does not show whether this plugin needs changes. Review the upstream changes below before merging.`,
-    }
-  }
-  return {
-    alert: "TIP",
-    title: advice ? "Copilot recommends merging: your approval is needed" : "Ready for your review",
-    text: `${passed} passed. Read the findings below, then decide whether to merge.`,
-  }
+  if (!copilot && !findings.length) return "⏳ **Waiting for Copilot's audit**"
+  if (running.length) return `⏳ **${plural(running.length, "check")} still running**`
+  if (!verification.length) return "⏳ **Waiting for checks**"
+  if (!findings.length) return "Copilot left **no findings**, so judge the changes yourself"
+  return recommendation.test(findings[0]) ? "Copilot **recommends merging**" : "Audited by Copilot"
+}
+
+/** The comment only points at the description, which holds everything. */
+function resultHeadline(findings: readonly string[], copilot: Check | undefined, checks: readonly Check[]) {
+  const blockers = mergeBlockers(findings, copilot, checks)
+  if (blockers.length) return `**Do not merge yet:** ${plural(blockers.length, "blocker")}.`
+  const approval = verificationChecks(checks).find((check) => check.conclusion === "action_required")
+  if (approval) return `⚠️ **Your action:** ${checkLink({ ...approval, name: "approve the workflows" })}.`
+  return `${progress(findings, copilot, checks)}.`
+}
+
+function statusBlock(
+  findings: readonly string[],
+  copilot: Check | undefined,
+  checks: readonly Check[],
+  change: string,
+) {
+  const approval = verificationChecks(checks).find((check) => check.conclusion === "action_required")
+  const action = approval
+    ? `⚠️ **Your action:** ${checkLink({ ...approval, name: "approve the workflows" })} to run the checks`
+    : undefined
+  const blockers = mergeBlockers(findings, copilot, checks)
+  const items = [...blockers, ...(action ? [action] : [])].map(
+    (item, index) => `> ${index + 1}. ${item.replaceAll("\n", "\n>    ")}`,
+  )
+  const head = blockers.length
+    ? [
+        "> [!CAUTION]",
+        `> **Do not merge yet: ${plural(blockers.length, "blocker")}** · 🤖 automated PR · ${change}`,
+        ">",
+        ...items,
+      ].join("\n")
+    : `> 🤖 Automated PR · ${action ?? progress(findings, copilot, checks)} · ${change}`
+
+  const notes = findings.filter((note, index) => !blockerPrefix.test(note) && (index > 0 || !recommendation.test(note)))
+  const unverified = notes
+    .filter((note) => unverifiedPrefix.test(note))
+    .map((note) => note.replace(unverifiedPrefix, ""))
+  const other = notes.filter((note) => !unverifiedPrefix.test(note))
+  const bullets = (list: string[]) =>
+    limited(
+      list.map((note) => `- ${plainText(note, 400)}`),
+      6,
+    ).join("\n")
+  // With named blockers, the remaining notes are background.
+  const background = findings.some((note) => blockerPrefix.test(note))
+  return [
+    head,
+    ...(unverified.length ? [`**Not verified:**\n${bullets(unverified)}`] : []),
+    ...(other.length
+      ? [background ? details("Copilot's other notes", bullets(other)) : `## Copilot's findings\n\n${bullets(other)}`]
+      : []),
+  ].join("\n\n")
 }
 
 const kindLabels: Record<string, string> = {
@@ -225,31 +277,21 @@ const kindLabels: Record<string, string> = {
 }
 
 function changeSummary(scope: Scope, files: readonly string[]) {
-  if (changeType(scope, files) === "Reference-only") return "Reference-only: no code changes"
+  if (changeType(scope, files) === "Reference-only") return "no code changes"
   const { reference } = scopes[scope]
   const kinds = new Set<string>(files.filter((file) => file !== reference).map((file) => fileKind(file, reference)))
   const labels = Object.entries(kindLabels).flatMap(([kind, label]) => (kinds.has(kind) ? [label] : []))
-  return `Implementation included: changes ${labels.join(", ")}`
+  return `changes ${labels.join(", ")}`
 }
 
 export function renderStatus(
   scope: Scope,
   files: readonly string[],
   findings: readonly string[] = [],
-  headSha?: string,
   copilot?: Check,
   checks: readonly Check[] = [],
 ) {
-  const status = reviewStatus(findings, copilot, checks)
-  const run = copilot ? ` · ${checkLink({ ...copilot, name: "Audit run" })}` : ""
-  const commit = headSha ? ` · Commit ${fullHeadSha(headSha).slice(0, 12)}` : ""
-  const alert = `> [!${status.alert}]\n> **${status.title}**\n>\n> ${status.text}\n>\n> ${changeSummary(scope, files)}${commit}${run}`
-  const notes = findings.filter((line, index) => index > 0 || !recommendation.test(line))
-  if (!notes.length) return alert
-  return `${alert}\n\n## Copilot's findings\n\n${limited(
-    notes.map((line) => `- ${plainText(line, 400)}`),
-    6,
-  ).join("\n")}`
+  return statusBlock(findings, copilot, checks, changeSummary(scope, files))
 }
 
 function verdictHeadMarker(headSha: string) {
@@ -264,7 +306,7 @@ export function renderReviewVerdict(
   checks: readonly Check[] = [],
   findings: readonly string[] = [],
 ) {
-  return `${verdictBeginMarker}\n${headSha ? `${verdictHeadMarker(headSha)}\n` : ""}\n${renderStatus(scope, files, findings, headSha, copilot, checks)}\n\n${verdictEndMarker}`
+  return `${verdictBeginMarker}\n${headSha ? `${verdictHeadMarker(headSha)}\n` : ""}\n${renderStatus(scope, files, findings, copilot, checks)}\n\n${verdictEndMarker}`
 }
 
 function markedBlock(body: string, begin: string, end: string, label: string) {
@@ -292,25 +334,12 @@ export function preserveReviewVerdict(body: string, previousBody: string, headSh
 }
 
 export function renderResultComment(
-  scope: Scope,
-  files: readonly string[],
-  headSha: string,
   copilot: Check | undefined,
   checks: readonly Check[],
   findings: readonly string[] = [],
 ) {
-  const verification = verificationChecks(checks)
-  const list = verification.map((check) => {
-    const state = checkState(check)
-    return `- ${state === "passed" ? "✅" : state === "failed" ? "❌" : "⏳"} ${checkLink(check)}: ${plainText(check.conclusion ?? check.status)}`
-  })
-  return [
-    "**[Automated Copilot audit]**",
-    renderStatus(scope, files, findings, headSha, copilot, checks),
-    "The PR description shows what changed upstream and in this PR.",
-    ...(list.length ? [details(plural(list.length, "check"), limited(list, 30).join("\n"))] : []),
-    resultMarker,
-  ].join("\n\n")
+  const headline = resultHeadline(findings, copilot, checks)
+  return `**[Automated Copilot audit]** ${headline} Details are in the PR description.\n\n${resultMarker}`
 }
 
 function fileKind(file: string, reference: string) {
@@ -340,9 +369,7 @@ export function renderClassification(scope: Scope, files: readonly string[], com
   })
   const content =
     changeType(scope, unique) === "Reference-only"
-      ? [
-          `Only the tracking record (${inlineCode(reference)}) changed. It stores the upstream versions this repository was last compared with. No code, tests, or documentation changed.`,
-        ]
+      ? [`Only ${inlineCode(reference)}, the record of reviewed upstream versions. No code changes.`]
       : [...(work.length ? [limited(work.map(commitBullet), 10).join("\n")] : []), `**Files**\n\n${groups.join("\n")}`]
   return [beginMarker(scope), "## What this PR changes", ...content, endMarker(scope)].join("\n\n")
 }
@@ -470,12 +497,8 @@ function renderSource(source: Source, audit: string) {
   ].join("\n\n")
 }
 
-const intros = {
-  spec: "This automated PR tracks published MCP specifications that this plugin implements.",
-  opencode: "This automated PR tracks the parts of OpenCode that this plugin depends on.",
-} as const
-
 const howItWorks =
+  "Merging marks the listed upstream versions as reviewed. " +
   "[Automated drift CI] compares upstream with the last recorded versions and opens this PR when tracked parts change. " +
   "Copilot audits it and may add code or tests to this branch, but nothing merges automatically. " +
   "If the changes reach main another way, a reference-only PR closes itself. " +
@@ -496,7 +519,6 @@ export function renderBody(
   const quiet = unchanged.map(([name, ref]) => `${plainText(name)}${/\d/.test(ref) ? ` (${plainText(ref)})` : ""}`)
   const sections = [
     renderReviewVerdict(scope, files, headSha, undefined, [], findings),
-    `${intros[scope]} Merging marks the versions below as reviewed and includes any changes listed under “What this PR changes”.`,
     "## What changed upstream",
     ...(sources.length
       ? sources.map((source) => renderSource(source, split.audit))
@@ -668,7 +690,7 @@ async function main(args: string[]) {
       replaceReviewVerdict(body, renderReviewVerdict(selected, files, headSha, copilot, checks, findings)),
     )
     if (copilot ? copilot.status === "completed" : findings.length) {
-      await writeFile(commentFile, renderResultComment(selected, files, headSha, copilot, checks, findings))
+      await writeFile(commentFile, renderResultComment(copilot, checks, findings))
     }
     return
   }

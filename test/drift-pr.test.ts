@@ -24,6 +24,7 @@ import {
   renderClassification,
   renderResultComment,
   renderReviewVerdict,
+  renderStatus,
   replaceClassification,
   replaceReviewVerdict,
 } from "../scripts/drift-pr.ts"
@@ -40,24 +41,20 @@ const copilot = {
 const passing = { id: 1, name: "Verify npm package", status: "completed", conclusion: "success" }
 const findings = ["Recommendation: merge", "No code change is needed."]
 
-test("status only recommends merging when Copilot recorded it and checks passed", () => {
+test("the status line says what is running or what the reader has to do", () => {
   const files = ["drift/spec.json"]
   const status = (run?: typeof copilot, checks = [passing], notes: string[] = findings) =>
-    renderReviewVerdict("spec", files, head, run, checks, notes)
+    renderStatus("spec", files, notes, run, checks).split("\n")[0]
 
-  assert.match(status(copilot), /\[!TIP\]\n> \*\*Copilot recommends merging: your approval is needed/)
-  assert.match(status(copilot), /## Copilot's findings\n\n- No code change is needed\./)
-  assert.doesNotMatch(status(copilot), /- Recommendation/)
-  assert.match(status(copilot, [passing], []), /Copilot left no findings/)
-  assert.match(status(copilot, [passing], ["Recommendation: do not merge yet"]), /advises not to merge/)
-  assert.match(status(undefined, [passing], []), /Audit pending/)
+  assert.equal(status(copilot), "> 🤖 Automated PR · Copilot **recommends merging** · no code changes")
+  assert.match(status(copilot, [passing], []), /left \*\*no findings/)
+  assert.match(status(undefined, [passing], []), /Waiting for Copilot/)
   // Copilot's own commit moves the head past the check it ran on; its findings show that it finished.
-  assert.match(status(undefined), /Copilot recommends merging/)
-  assert.match(status({ ...copilot, status: "in_progress" }), /Audit pending/)
-  assert.match(status(copilot, []), /Checks pending/)
-  assert.match(status(copilot, [{ ...passing, status: "queued" }]), /Checks pending/)
-  assert.match(status({ ...copilot, conclusion: "failure" }), /audit did not finish/)
-  assert.match(status(copilot, [{ ...passing, conclusion: "failure" }]), /Not ready: 1 check failed/)
+  assert.match(status(undefined), /recommends merging/)
+  assert.match(status({ ...copilot, status: "in_progress" }), /still working.*follow/)
+  assert.match(status(copilot, []), /Waiting for checks/)
+  assert.match(status(copilot, [{ ...passing, status: "queued" }]), /1 check still running/)
+  assert.match(status(copilot, [{ ...passing, conclusion: "action_required" }]), /Your action.*approve the workflows/)
   // A rerun replaces the older result, and automation checks do not count as verification.
   assert.match(
     status(copilot, [
@@ -66,8 +63,50 @@ test("status only recommends merging when Copilot recorded it and checks passed"
     ]),
     /recommends merging/,
   )
-  assert.match(status(copilot, [{ ...passing, name: "classify" }]), /Checks pending/)
-  assert.match(renderResultComment("spec", files, head, copilot, [passing], findings), /<summary>1 check<\/summary>/)
+  assert.match(status(copilot, [{ ...passing, name: "classify" }]), /Waiting for checks/)
+  assert.match(
+    renderResultComment(copilot, [passing], findings),
+    /recommends merging\*\*\. Details are in the PR description\./,
+  )
+})
+
+test("a blocked PR lists exactly what blocks it, apart from background notes", () => {
+  const failing = { ...passing, conclusion: "failure", details_url: "https://github.com/owner/repo/actions/runs/1" }
+  const notes = [
+    "Recommendation: do not merge yet",
+    "Blocker: The recorded commit is stale. Fix: Record the audited commit. Details: It predates the audit.",
+    "Unverified: Desktop rendering.",
+    "Titles may now be empty.",
+  ]
+  const block = renderStatus("spec", ["drift/spec.json"], notes, copilot, [failing])
+  assert.ok(
+    block.startsWith(
+      [
+        "> [!CAUTION]",
+        "> **Do not merge yet: 2 blockers** · 🤖 automated PR · no code changes",
+        ">",
+        "> 1. **The recorded commit is stale.**",
+        ">    Fix: Record the audited commit.",
+        ">    <details>",
+        ">    <summary>Why</summary>",
+        ">    ",
+        ">    It predates the audit.",
+        ">    ",
+        ">    </details>",
+        "> 2. **Check failed:** [Verify npm package](https://github.com/owner/repo/actions/runs/1)",
+        "",
+        "**Not verified:**",
+        "- Desktop rendering.",
+      ].join("\n"),
+    ),
+  )
+  assert.match(block, /<summary>Copilot's other notes<\/summary>\n\n- Titles may now be empty\./)
+
+  // Advice without a named blocker keeps every finding visible.
+  const vague = renderStatus("spec", ["drift/spec.json"], [notes[0], notes[3]], copilot, [passing])
+  assert.match(vague, /1\. Copilot advises against merging/)
+  assert.match(vague, /## Copilot's findings/)
+  assert.match(renderStatus("spec", [], findings, { ...copilot, conclusion: "failure" }), /audit did not finish/)
 })
 
 test("untrusted findings and commit text cannot inject markup, mentions, or links", () => {
@@ -133,7 +172,7 @@ test("description explains upstream changes and this PR before collapsed evidenc
   )
   assert.ok(visible.includes("**No tracked changes:** OpenCode release (v2.6.7)"))
   assert.ok(visible.includes("- **Accept empty titles** (bbbbbbb)\n  Servers may send them."))
-  assert.ok(visible.includes("Implementation included: changes code, tests"))
+  assert.ok(visible.startsWith("<!-- DRIFT-VERDICT:BEGIN -->") && visible.includes("· changes code, tests"))
   assert.doesNotMatch(visible, /unrelated|AUDIT PACK|Co-authored|update opencode reference/)
   assert.ok(body.includes("Code reference to `events/poll` added"))
   assert.ok(body.indexOf("## What changed upstream") < body.indexOf("## What this PR changes"))
@@ -141,7 +180,7 @@ test("description explains upstream changes and this PR before collapsed evidenc
 
   const large = renderBody("opencode", report.replace("unrelated", "x".repeat(90_000)), ["drift/opencode.json"])
   assert.ok(large.length < 65_536)
-  assert.ok(large.includes("Only the tracking record"))
+  assert.ok(large.includes("record of reviewed upstream versions"))
 })
 
 test("classification replacement changes only the marked block", () => {
@@ -302,7 +341,7 @@ test("drift PR CLI renders, reclassifies, and marks tasks", async (t) => {
   await writeFile(reference, JSON.stringify({ audit: findings }))
   assert.equal(run("findings", reference).stdout.trim(), "true")
   run("result", "spec", files, head, checks, reference, body, comment)
-  assert.ok((await readFile(body, "utf8")).includes("Copilot recommends merging"))
+  assert.ok((await readFile(body, "utf8")).includes("Copilot **recommends merging**"))
   assert.ok((await readFile(comment, "utf8")).includes("<!-- automated-copilot-result -->"))
   const payload = join(root, "task.json")
   const previous = join(root, "previous.md")
@@ -327,6 +366,11 @@ test("Copilot drift result workflow refreshes verification and dispatches CI saf
   assert.match(workflow, /gh workflow run ci\.yml --ref/)
   assert.match(workflow, /! grep -Fxq/)
   assert.match(workflow, /scripts\/drift-pr\.ts result/)
+  assert.match(workflow, /workflow_run:\n    workflows: \[CI\]/)
+  assert.match(workflow, /"action_required"/)
+  const maintenance = await readFile(".github/workflows/drift-branch-maintenance.yml", "utf8")
+  assert.match(maintenance, /actions: write/)
+  assert.match(maintenance, /gh workflow run drift\.yml --ref main/)
   assert.match(workflow, /git show "\$head_sha:\$reference"/)
   assert.match(workflow, /jq -j '\.body \/\/ ""' "\$current_file"/)
   assert.match(workflow, /gh api --method PATCH "\/repos\/\$REPOSITORY\/pulls\/\$pr_number"/)
