@@ -178,7 +178,6 @@ export async function openCodeAudit(previous: Snapshot, current: Snapshot): Prom
     }
     const changedPaths = [...new Set([...Object.keys(before.files), ...Object.keys(after.files)])]
       .filter((path) => before.files[path] !== after.files[path])
-      .filter(criticalOpenCodePath)
       .sort()
     let evidence = ""
     try {
@@ -186,7 +185,13 @@ export async function openCodeAudit(previous: Snapshot, current: Snapshot): Prom
       const currentUpstream = await upstream(after.repo, ref)
       if (currentUpstream.commit !== after.commit)
         evidence = `Audit ref moved after snapshot: expected ${after.commit}, resolved ${currentUpstream.commit}.`
-      else evidence = await currentUpstream.diff(before.commit, changedPaths, 20 * 1024)
+      else
+        evidence = await currentUpstream.diff(
+          before.commit,
+          changedPaths.filter(criticalOpenCodePath),
+          20 * 1024,
+          changedPaths,
+        )
     } catch (error) {
       evidence = `Audit unavailable: ${error instanceof Error ? error.message : String(error)}`
     }

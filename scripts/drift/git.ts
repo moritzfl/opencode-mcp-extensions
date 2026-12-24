@@ -47,7 +47,12 @@ export interface Upstream {
   tree: TreeEntry[]
   read(path: string): Promise<string>
   grep(pattern: string, paths: string[]): Promise<{ path: string; match: string }[]>
-  diff(base: string, criticalPaths?: readonly string[], maxBytes?: number): Promise<string>
+  diff(
+    base: string,
+    criticalPaths?: readonly string[],
+    maxBytes?: number,
+    trackedPaths?: readonly string[],
+  ): Promise<string>
 }
 
 const auditMaxBytes = 48 * 1024
@@ -111,7 +116,7 @@ export async function upstream(repo: string, ref = "HEAD"): Promise<Upstream> {
       // git prints <commit>:<path>\0<match>\n; the match pattern is single-line.
       return [...result.matchAll(/(?:^|\n)[a-f0-9]+:([^\0]+)\0([^\n]+)/g)].map(([, path, match]) => ({ path, match }))
     },
-    async diff(base, criticalPaths = [], maxBytes = auditMaxBytes) {
+    async diff(base, criticalPaths = [], maxBytes = auditMaxBytes, trackedPaths = criticalPaths) {
       if (!Number.isSafeInteger(maxBytes) || maxBytes < 1024)
         throw new Error("Audit byte limit must be an integer of at least 1024 bytes.")
       if (!oid.test(base)) throw new Error("Audit base must be a full Git commit SHA.")
@@ -127,7 +132,10 @@ export async function upstream(repo: string, ref = "HEAD"): Promise<Upstream> {
         await local(["fetch", "--quiet", "--no-tags", "--unshallow", url])
       }
       const range = `${base}..${commit}`
-      const [log, status, stat, patch] = await Promise.all([
+      const [tracked, log, status, stat, patch] = await Promise.all([
+        trackedPaths.length
+          ? local(["log", "--format=%h %s", "--max-count=40", range, "--", ...trackedPaths])
+          : Promise.resolve(""),
         local(["log", "--format=%h %s", "--max-count=40", range]),
         local(["diff", "--name-status", base, commit], true),
         local(["diff", "--stat", "--stat-width=80", base, commit], true),
@@ -140,6 +148,8 @@ export async function upstream(repo: string, ref = "HEAD"): Promise<Upstream> {
       const subjects = log.trim() || "(no commit subjects; the refs may point to the same history position)"
       const header = [
         `compare: ${base}...${commit}`,
+        "tracked-path commit subjects (max 40):",
+        bounded(tracked.trim() || "(none)", Math.min(3 * 1024, Math.floor(maxBytes / 8))),
         "commit subjects (max 40):",
         bounded(subjects, Math.min(3 * 1024, Math.floor(maxBytes / 8))),
         "name-status:",
