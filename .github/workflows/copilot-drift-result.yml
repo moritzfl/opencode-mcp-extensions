@@ -115,7 +115,7 @@ jobs:
             checks_file="$RUNNER_TEMP/copilot-drift-checks-$pr_number.json"
             gh api --paginate --slurp "/repos/$REPOSITORY/commits/$head_sha/check-runs?per_page=100" \
               | jq '{check_runs: [.[].check_runs[]]}' > "$checks_file"
-            # Copilot's pushes wait for approval. Start CI here when the branch has main's workflows,
+            # Copilot's pushes wait for approval. Start CI here unless the branch changed workflows,
             # so a changed workflow never runs before a human has looked at it.
             runs_file="$RUNNER_TEMP/copilot-drift-workflow-runs-$pr_number.json"
             gh run list --repo "$REPOSITORY" --branch "$head_ref" --limit 50 \
@@ -123,8 +123,6 @@ jobs:
             held="$(jq -c --arg head "$head_sha" '[.[] | select(.headSha == $head and .conclusion == "action_required")
               | {id: .databaseId, name: .workflowName, status: "completed", conclusion, details_url: .url}]' "$runs_file")"
             if [[ "$held" != "[]" ]]; then
-              head_tree="$(gh api "/repos/$REPOSITORY/git/trees/$head_sha" --jq '.tree[] | select(.path == ".github") | .sha')"
-              main_tree="$(gh api "/repos/$REPOSITORY/git/trees/main" --jq '.tree[] | select(.path == ".github") | .sha')"
               started="$(jq -r --arg head "$head_sha" 'first(.[] | select(.headSha == $head and .workflowName == "CI"
                 and .event == "workflow_dispatch") | .databaseId) // empty' "$runs_file")"
               busy="$(jq -c 'first(.[] | select(.event == "dynamic" and .status != "completed")
@@ -136,7 +134,7 @@ jobs:
                 # Show CI as pending until its jobs report checks.
                 jq -e --arg run "/runs/$started/" 'any(.check_runs[]; (.details_url // "") | contains($run))' \
                   "$checks_file" > /dev/null || held='[{"id":0,"name":"CI","status":"queued"}]'
-              elif [[ -n "$head_tree" && "$head_tree" == "$main_tree" ]]; then
+              elif git diff --quiet "$merge_base" "$head_sha" -- .github; then
                 gh workflow run ci.yml --repo "$REPOSITORY" --ref "$head_ref"
                 echo "Started ci.yml for Copilot's head $head_sha."
                 held='[{"id":0,"name":"CI","status":"queued"}]'

@@ -417,7 +417,7 @@ reference and `main`'s reference has moved since, it becomes `main` plus the cur
 by a new audit. A branch with any other change is rebased, and Copilot resolves conflicts.
 
 GitHub holds workflows for approval after Copilot pushes. The result workflow then starts CI itself and rebuilds "What
-this PR changes", but only when the branch's `.github/` is identical to `main`'s; otherwise it asks for approval. Bot
+this PR changes", but only when the branch itself changed nothing in `.github/`; otherwise it asks for approval. Bot
 pushes run workflows without approval, so publication and maintenance never push a branch that changes `.github/`.
 
 Each PR description reads top-down for a reviewer: a one-line status, Copilot's findings, what changed upstream, what

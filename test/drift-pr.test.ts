@@ -366,8 +366,8 @@ test("Copilot drift result workflow refreshes verification and dispatches CI saf
   assert.match(workflow, /actions: write/)
   assert.match(workflow, /select\(\$event != "check_run" or \.head\.sha == \$head\)/)
   assert.match(workflow, /--method PATCH/)
-  // CI starts by itself only when the branch has main's workflows.
-  assert.match(workflow, /"\$head_tree" == "\$main_tree" \]\]; then\n +gh workflow run ci\.yml/)
+  // CI starts by itself only when the branch left the workflows alone.
+  assert.match(workflow, /git diff --quiet "\$merge_base" "\$head_sha" -- \.github; then\n +gh workflow run ci\.yml/)
   assert.match(workflow, /drift-pr\.ts classify/)
   assert.match(workflow, /scripts\/drift-pr\.ts result/)
   assert.match(workflow, /workflow_run:\n    workflows: \[CI\]/)
