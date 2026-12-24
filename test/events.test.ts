@@ -204,6 +204,8 @@ test("poll relay advances the cursor only after the last event of a batch", asyn
               inputSchema: { type: "object" },
               payloadSchema: { type: "object" },
             },
+            { name: "empty", title: "", delivery: ["poll"], inputSchema: {}, payloadSchema: {} },
+            { name: "untitled", delivery: ["poll"], inputSchema: {}, payloadSchema: {} },
           ],
         }
       if (method === "events/poll") {
@@ -225,6 +227,8 @@ test("poll relay advances the cursor only after the last event of a batch", asyn
   const list = await client.request({ method: "events/list", params: {} }, eventList)
   assert.deepEqual(list.events[0].delivery, ["push"])
   assert.equal(list.events[0].title, "Build finished")
+  assert.equal(list.events[1].title, "")
+  assert.equal(list.events[2].title, undefined)
   const stream = subscribe(client, "build")
   await until(() => stream.events.length === 2)
   await stream.stop()
