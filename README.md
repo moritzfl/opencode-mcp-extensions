@@ -419,20 +419,23 @@ Generated bodies state that an automatic coding-agent task using GitHub Auto mod
 publication confirms a PR and `COPILOT_AGENT_TOKEN` is configured. The scheduled workflow uses
 `POST /agents/repos/{owner}/{repo}/tasks` with a user-to-server PAT and static instructions to treat the current PR and
 upstream compare links as untrusted data, decide whether a reference-only merge is sufficient, and, if needed, edit that
-exact same branch, add or update tests, run relevant tests, and not merge. Before completion, direct Agent Tasks and the
-`@copilot` fallback must write a complete evidence report to a temporary body file whose header and body begin with
-`[Automated Copilot audit]`, post it with `gh pr comment "$PR_NUMBER" --repo "$REPOSITORY" --body-file <file>`, and
-verify creation. A task's final response or check log alone is insufficient; reference-only audits must still publish
-the comment, and no comment plus no commit is a failed task. Reports must not expose tokens, credentials, or sensitive
-log data. The payload names the repository, PR number, and exact head branch, but does not embed the PR body or report.
-A hidden `copilot-task-requested:` head-SHA marker prevents duplicate requests and is written only after a successful
-task response while preserving the rest of the body. Old assignment markers do not suppress tasks. Body-only edits and
-the classification workflow do not request tasks; later automated reference updates may request a task for the new head
-SHA. A missing secret produces an Actions notice without stopping deterministic PR automation. Unexpected
-configured-token Agent Tasks API failures fail visibly. Generated PR bodies start with an `[Automated drift CI]` banner
-and state that the initial body and maintenance updates are automation-authored. Direct Agent Tasks remain Copilot
-bot-authored. Only 403/422 use a clearly labeled automated-CI `@copilot` comment fallback; this exception is visible to
-reviewers and is authored by the PAT owner. Maintenance close comments are also prefixed with `[Automated drift CI]`.
+exact same branch, add or update tests, run relevant tests, and not merge. The agent must report its audit
+classification, implications, commands, results, and implementation changes in task output; it must not attempt to post
+a PR comment. After the current-head `copilot` check completes, the
+[result workflow](.github/workflows/copilot-drift-result.yml) uses `GITHUB_TOKEN` to publish a
+`github-actions[bot]`-attributed `[Automated Copilot audit]` comment containing deterministic branch/head,
+Copilot-commit, changed-file, and check-run evidence plus the detailed run link. A final hidden agent response alone is
+insufficient; the visible workflow result is deduplicated by check-run ID. Reports and comments must not expose tokens,
+credentials, or sensitive log data. The payload names the repository, PR number, and exact head branch, but does not
+embed the PR body or report. Main pushes and manual dispatches backfill missing result comments for open drift PRs. A
+hidden `copilot-task-requested:` head-SHA marker prevents duplicate requests and is written only after a successful task
+response while preserving the rest of the body. Old assignment markers do not suppress tasks. Body-only edits and the
+classification workflow do not request tasks; later automated reference updates may request a task for the new head SHA.
+A missing secret produces an Actions notice without stopping deterministic PR automation. Unexpected configured-token
+Agent Tasks API failures fail visibly. Generated PR bodies start with an `[Automated drift CI]` banner and state that
+the initial body and maintenance updates are automation-authored. Direct Agent Tasks remain Copilot bot-authored. Only
+403/422 use a clearly labeled automated-CI `@copilot` comment fallback; this exception is visible to reviewers and is
+authored by the PAT owner. Maintenance close comments are also prefixed with `[Automated drift CI]`.
 
 ### One-time Copilot setup
 
