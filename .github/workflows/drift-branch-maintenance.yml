@@ -95,7 +95,9 @@ jobs:
           fi
           echo "aligned_status=$aligned_status" >> "$GITHUB_OUTPUT"
           if [[ "$reference_only" == true && "$aligned_status" == 0 ]]; then
-            gh pr close "$pr_number" --comment "[Automated drift CI] Superseded by main: the current upstream reference is already aligned on \`$main_sha\`; this PR changed only \`$REFERENCE\`."
+            jq -n --arg body "[Automated drift CI] Superseded by main: the current upstream reference is already aligned on \`$main_sha\`; this PR changed only \`$REFERENCE\`." '{body: $body}' > "$RUNNER_TEMP/close-comment.json"
+            gh api --method POST "/repos/$REPOSITORY/issues/$pr_number/comments" --input "$RUNNER_TEMP/close-comment.json" > /dev/null
+            gh api --method PATCH "/repos/$REPOSITORY/pulls/$pr_number" -f state=closed > /dev/null
             git push origin --delete "$BRANCH"
             echo "closed_superseded=true" >> "$GITHUB_OUTPUT"
             exit 0
@@ -126,7 +128,9 @@ jobs:
             fi
 
             if git diff --quiet origin/main HEAD && [[ "$reference_only" == true ]]; then
-              gh pr close "$pr_number" --comment "[Automated drift CI] Closed automatically after rebasing onto main: the branch has no remaining diff, and its original diff changed only \`$REFERENCE\`."
+              jq -n --arg body "[Automated drift CI] Closed automatically after rebasing onto main: the branch has no remaining diff, and its original diff changed only \`$REFERENCE\`." '{body: $body}' > "$RUNNER_TEMP/close-comment.json"
+              gh api --method POST "/repos/$REPOSITORY/issues/$pr_number/comments" --input "$RUNNER_TEMP/close-comment.json" > /dev/null
+              gh api --method PATCH "/repos/$REPOSITORY/pulls/$pr_number" -f state=closed > /dev/null
               git push origin --delete "$BRANCH"
               echo "closed_rebased=true" >> "$GITHUB_OUTPUT"
               exit 0
@@ -142,20 +146,21 @@ jobs:
           git show origin/main:scripts/drift-pr.ts > "$RUNNER_TEMP/drift-pr.ts"
           node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" \
             body "$SCOPE" "$RUNNER_TEMP/main-drift-report.txt" "$RUNNER_TEMP/drift-files.txt" "$RUNNER_TEMP/pr-body.md"
-          gh pr view "$pr_number" --json state,headRefName \
-            --jq '[.state, .headRefName] | @tsv' > "$RUNNER_TEMP/pr-state.txt"
-          IFS=$'\t' read -r pr_state head_ref < "$RUNNER_TEMP/pr-state.txt"
+          gh api "/repos/$REPOSITORY/pulls/$pr_number" > "$RUNNER_TEMP/pr-state.json"
+          pr_state="$(jq -r '.state | ascii_upcase' "$RUNNER_TEMP/pr-state.json")"
+          head_ref="$(jq -r .head.ref "$RUNNER_TEMP/pr-state.json")"
           if [[ "$pr_state" != "OPEN" || "$head_ref" != "$BRANCH" ]]; then
             echo "PR #$pr_number changed branches or closed during maintenance; skipping body and audit refresh."
             exit 0
           fi
-          gh pr view "$pr_number" --json body --jq .body > "$RUNNER_TEMP/pr-body-previous.md"
+          gh api "/repos/$REPOSITORY/pulls/$pr_number" --jq '.body // ""' > "$RUNNER_TEMP/pr-body-previous.md"
           # Remove only the newline jq adds after the raw JSON field.
           perl -0pi -e 's/\n\z//' "$RUNNER_TEMP/pr-body-previous.md"
           node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" \
             preserve-task "$RUNNER_TEMP/pr-body.md" "$RUNNER_TEMP/pr-body-previous.md"
           if ! cmp -s "$RUNNER_TEMP/pr-body.md" "$RUNNER_TEMP/pr-body-previous.md"; then
-            gh pr edit "$pr_number" --body-file "$RUNNER_TEMP/pr-body.md"
+            jq -n --rawfile body "$RUNNER_TEMP/pr-body.md" '{body: $body}' > "$RUNNER_TEMP/pr-body.json"
+            gh api --method PATCH "/repos/$REPOSITORY/pulls/$pr_number" --input "$RUNNER_TEMP/pr-body.json" > /dev/null
             echo "body_updated=true" >> "$GITHUB_OUTPUT"
             echo "Refreshed PR #$pr_number body from the latest main drift report."
           else
@@ -181,10 +186,10 @@ jobs:
             echo "::notice::COPILOT_AGENT_TOKEN is not configured; skipping Copilot audit task after evidence refresh."
             exit 0
           fi
-          GH_TOKEN="$COMMENT_TOKEN" gh pr view "$PR_NUMBER" --repo "$REPOSITORY" \
-            --json state,headRefOid,headRefName \
-            --jq '[.state, .headRefOid, .headRefName] | @tsv' > "$RUNNER_TEMP/audit-pr-state.txt"
-          IFS=$'\t' read -r pr_state head_sha head_ref < "$RUNNER_TEMP/audit-pr-state.txt"
+          GH_TOKEN="$COMMENT_TOKEN" gh api "/repos/$REPOSITORY/pulls/$PR_NUMBER" > "$RUNNER_TEMP/audit-pr-state.json"
+          pr_state="$(jq -r '.state | ascii_upcase' "$RUNNER_TEMP/audit-pr-state.json")"
+          head_sha="$(jq -r .head.sha "$RUNNER_TEMP/audit-pr-state.json")"
+          head_ref="$(jq -r .head.ref "$RUNNER_TEMP/audit-pr-state.json")"
           if [[ "$pr_state" != "OPEN" ]]; then
             echo "::notice::PR #$PR_NUMBER is no longer open; skipping Copilot audit task."
             exit 0
@@ -193,8 +198,8 @@ jobs:
             echo "::notice::PR #$PR_NUMBER head changed after maintenance; a later run will audit the new head."
             exit 0
           fi
-          GH_TOKEN="$COMMENT_TOKEN" gh pr view "$PR_NUMBER" --repo "$REPOSITORY" --json body \
-            --jq '.body' > "$RUNNER_TEMP/pr-body-before-audit.md"
+          GH_TOKEN="$COMMENT_TOKEN" gh api "/repos/$REPOSITORY/pulls/$PR_NUMBER" \
+            --jq '.body // ""' > "$RUNNER_TEMP/pr-body-before-audit.md"
           perl -0pi -e 's/\n\z//' "$RUNNER_TEMP/pr-body-before-audit.md"
           if [[ "$(node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" task-status "$head_sha" "$RUNNER_TEMP/pr-body-before-audit.md")" == true ]]; then
             echo "::notice::Copilot audit task already requested for PR #$PR_NUMBER at $head_sha; skipping."
@@ -229,21 +234,22 @@ jobs:
             echo "::notice::Requested Copilot audit task for PR #$PR_NUMBER at $head_sha using GitHub Auto."
           fi
 
-          GH_TOKEN="$COMMENT_TOKEN" gh pr view "$PR_NUMBER" --repo "$REPOSITORY" \
-            --json state,headRefOid,headRefName \
-            --jq '[.state, .headRefOid, .headRefName] | @tsv' > "$RUNNER_TEMP/audit-pr-head-after.txt"
-          IFS=$'\t' read -r final_state final_sha final_ref < "$RUNNER_TEMP/audit-pr-head-after.txt"
+          GH_TOKEN="$COMMENT_TOKEN" gh api "/repos/$REPOSITORY/pulls/$PR_NUMBER" > "$RUNNER_TEMP/audit-pr-head-after.json"
+          final_state="$(jq -r '.state | ascii_upcase' "$RUNNER_TEMP/audit-pr-head-after.json")"
+          final_sha="$(jq -r .head.sha "$RUNNER_TEMP/audit-pr-head-after.json")"
+          final_ref="$(jq -r .head.ref "$RUNNER_TEMP/audit-pr-head-after.json")"
           if [[ "$final_state" != "OPEN" || "$final_ref" != "$BRANCH" || "$final_sha" != "$head_sha" ]]; then
             echo "::warning::PR #$PR_NUMBER changed after task dispatch; marker was not written for $head_sha."
             exit 0
           fi
-          GH_TOKEN="$COMMENT_TOKEN" gh pr view "$PR_NUMBER" --repo "$REPOSITORY" --json body \
-            --jq '.body' > "$RUNNER_TEMP/pr-body-after-audit.md"
+          GH_TOKEN="$COMMENT_TOKEN" gh api "/repos/$REPOSITORY/pulls/$PR_NUMBER" \
+            --jq '.body // ""' > "$RUNNER_TEMP/pr-body-after-audit.md"
           perl -0pi -e 's/\n\z//' "$RUNNER_TEMP/pr-body-after-audit.md"
           node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" \
             task-marker "$head_sha" "$RUNNER_TEMP/pr-body-after-audit.md"
-          GH_TOKEN="$COMMENT_TOKEN" gh pr edit "$PR_NUMBER" --repo "$REPOSITORY" \
-            --body-file "$RUNNER_TEMP/pr-body-after-audit.md"
+          jq -n --rawfile body "$RUNNER_TEMP/pr-body-after-audit.md" '{body: $body}' > "$RUNNER_TEMP/pr-body-after-audit.json"
+          GH_TOKEN="$COMMENT_TOKEN" gh api --method PATCH "/repos/$REPOSITORY/pulls/$PR_NUMBER" \
+            --input "$RUNNER_TEMP/pr-body-after-audit.json" > /dev/null
 
       - name: Request Copilot rebase task
         if: steps.maintain.outputs.conflict == 'true'
@@ -272,7 +278,7 @@ jobs:
             exit 0
           fi
           git show origin/main:scripts/drift-pr.ts > "$RUNNER_TEMP/drift-pr.ts"
-          gh pr view "$PR_NUMBER" --json body --jq .body > "$RUNNER_TEMP/rebase-body.md"
+          gh api "/repos/$REPOSITORY/pulls/$PR_NUMBER" --jq '.body // ""' > "$RUNNER_TEMP/rebase-body.md"
           perl -0pi -e 's/\n\z//' "$RUNNER_TEMP/rebase-body.md"
           if [[ "$(node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" rebase-task-status "$HEAD_SHA" "$RUNNER_TEMP/rebase-body.md")" == true ]]; then
             echo "::notice::Copilot rebase task already requested for $HEAD_SHA."
@@ -295,7 +301,9 @@ jobs:
             GH_TOKEN="$COMMENT_TOKEN" gh api --method POST "/repos/$REPOSITORY/issues/$PR_NUMBER/comments" \
               --input "$RUNNER_TEMP/rebase-comment.json" > "$RUNNER_TEMP/rebase-comment-response.json"
           fi
-          gh pr view "$PR_NUMBER" --json body --jq .body > "$RUNNER_TEMP/rebase-body-marked.md"
+          gh api "/repos/$REPOSITORY/pulls/$PR_NUMBER" --jq '.body // ""' > "$RUNNER_TEMP/rebase-body-marked.md"
           node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" rebase-task-marker "$HEAD_SHA" "$RUNNER_TEMP/rebase-body-marked.md"
-          gh pr edit "$PR_NUMBER" --body-file "$RUNNER_TEMP/rebase-body-marked.md"
+          jq -n --rawfile body "$RUNNER_TEMP/rebase-body-marked.md" '{body: $body}' > "$RUNNER_TEMP/rebase-body-marked.json"
+          gh api --method PATCH "/repos/$REPOSITORY/pulls/$PR_NUMBER" \
+            --input "$RUNNER_TEMP/rebase-body-marked.json" > /dev/null
           echo "::notice::Requested Copilot to rebase $BRANCH onto $MAIN_SHA and push; task marker recorded for $HEAD_SHA."

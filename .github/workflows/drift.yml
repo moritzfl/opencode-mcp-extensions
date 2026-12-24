@@ -208,14 +208,17 @@ jobs:
             body "$SCOPE" "$RUNNER_TEMP/drift-report.txt" "$RUNNER_TEMP/changed-files.txt" "$RUNNER_TEMP/pr-body.md"
           pr_number=$(gh pr list --repo "$REPOSITORY" --state open --head "$BRANCH" --json number --jq '.[0].number // empty')
           if [ -n "$pr_number" ]; then
-            gh pr view "$pr_number" --repo "$REPOSITORY" --json body --jq '.body' > "$RUNNER_TEMP/pr-body-previous.md"
+            gh api "/repos/$REPOSITORY/pulls/$pr_number" --jq '.body // ""' > "$RUNNER_TEMP/pr-body-previous.md"
             # Retain the prior successful marker during report refresh; never mark a new head before POST.
             node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" \
               preserve-task "$RUNNER_TEMP/pr-body.md" "$RUNNER_TEMP/pr-body-previous.md"
-            gh pr edit "$pr_number" --repo "$REPOSITORY" --body-file "$RUNNER_TEMP/pr-body.md"
+            jq -n --rawfile body "$RUNNER_TEMP/pr-body.md" '{body: $body}' > "$RUNNER_TEMP/pr-body.json"
+            gh api --method PATCH "/repos/$REPOSITORY/pulls/$pr_number" --input "$RUNNER_TEMP/pr-body.json" > /dev/null
             echo "Updated PR #$pr_number for $BRANCH."
           else
-            gh pr create --repo "$REPOSITORY" --base main --head "$BRANCH" --title "$TITLE" --body-file "$RUNNER_TEMP/pr-body.md"
+            jq -n --arg title "$TITLE" --arg head "$BRANCH" --rawfile body "$RUNNER_TEMP/pr-body.md" \
+              '{title: $title, head: $head, base: "main", body: $body}' > "$RUNNER_TEMP/pr-create.json"
+            gh api --method POST "/repos/$REPOSITORY/pulls" --input "$RUNNER_TEMP/pr-create.json" > /dev/null
             echo "created=true" >> "$GITHUB_OUTPUT"
             pr_number=$(gh pr list --repo "$REPOSITORY" --state open --head "$BRANCH" --json number --jq '.[0].number // empty')
           fi
@@ -259,15 +262,15 @@ jobs:
             echo "::notice::COPILOT_AGENT_TOKEN is not configured; skipping automatic Copilot Agent Task. Deterministic drift PR automation completed."
             exit 0
           fi
-          GH_TOKEN="$COMMENT_TOKEN" gh pr view "$PR_NUMBER" --repo "$REPOSITORY" --json headRefOid,headRefName \
-            --jq '[.headRefOid, .headRefName] | @tsv' > "$RUNNER_TEMP/pr-head.txt"
-          IFS=$'\t' read -r head_sha head_ref < "$RUNNER_TEMP/pr-head.txt"
+          GH_TOKEN="$COMMENT_TOKEN" gh api "/repos/$REPOSITORY/pulls/$PR_NUMBER" > "$RUNNER_TEMP/pr-head.json"
+          head_sha="$(jq -r .head.sha "$RUNNER_TEMP/pr-head.json")"
+          head_ref="$(jq -r .head.ref "$RUNNER_TEMP/pr-head.json")"
           if [ "$head_ref" != "$BRANCH" ]; then
             echo "::error::PR #$PR_NUMBER head changed from $BRANCH to $head_ref; refusing an Agent Task against the wrong branch."
             exit 1
           fi
-          GH_TOKEN="$COMMENT_TOKEN" gh pr view "$PR_NUMBER" --repo "$REPOSITORY" --json body \
-            --jq '.body' > "$RUNNER_TEMP/pr-body-before-task.md"
+          GH_TOKEN="$COMMENT_TOKEN" gh api "/repos/$REPOSITORY/pulls/$PR_NUMBER" \
+            --jq '.body // ""' > "$RUNNER_TEMP/pr-body-before-task.md"
           if [ "$(node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" task-status "$head_sha" "$RUNNER_TEMP/pr-body-before-task.md")" = true ]; then
             echo "::notice::Copilot Agent Task was already requested for PR #$PR_NUMBER at $head_sha; skipping."
             exit 0
@@ -302,12 +305,13 @@ jobs:
             echo "::notice::Requested Copilot Agent Task for PR #$PR_NUMBER at $head_sha using GitHub Auto model selection."
           fi
           # Record the marker only after the primary task or fallback comment succeeds.
-          GH_TOKEN="$COMMENT_TOKEN" gh pr view "$PR_NUMBER" --repo "$REPOSITORY" --json body \
-            --jq '.body' > "$RUNNER_TEMP/pr-body-after-task.md"
+          GH_TOKEN="$COMMENT_TOKEN" gh api "/repos/$REPOSITORY/pulls/$PR_NUMBER" \
+            --jq '.body // ""' > "$RUNNER_TEMP/pr-body-after-task.md"
           node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" \
             task-marker "$head_sha" "$RUNNER_TEMP/pr-body-after-task.md"
-          GH_TOKEN="$COMMENT_TOKEN" gh pr edit "$PR_NUMBER" --repo "$REPOSITORY" \
-            --body-file "$RUNNER_TEMP/pr-body-after-task.md"
+          jq -n --rawfile body "$RUNNER_TEMP/pr-body-after-task.md" '{body: $body}' > "$RUNNER_TEMP/pr-body-after-task.json"
+          GH_TOKEN="$COMMENT_TOKEN" gh api --method PATCH "/repos/$REPOSITORY/pulls/$PR_NUMBER" \
+            --input "$RUNNER_TEMP/pr-body-after-task.json" > /dev/null
       - name: Report publication skip
         if: ${{ !cancelled() && (steps.baseline.outputs.skipped == 'true' || steps.publish.outputs.skipped == 'true') }}
         shell: bash
