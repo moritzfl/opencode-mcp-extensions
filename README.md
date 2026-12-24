@@ -391,16 +391,16 @@ For `drift:spec` and `drift:opencode`, the scheduled workflow distinguishes alig
 On drift it writes only `drift/spec.json` or `drift/opencode.json`, reruns the check, and publishes only when the rerun
 is aligned and that reference file has a diff. Setup and parse errors still fail. The fixed branches `drift/mcp-spec`
 and `drift/opencode-source` each have at most one open review PR, and nothing auto-merges. Automation never ports
-production code. A dedicated maintenance workflow runs on every push to `main`, on schedule, and on manual dispatch. It
-fast-forwards a strictly stale branch or rebases all diverged commits onto `origin/main`, preserving human/Copilot
-implementation, test, tooling, and reference commits. Rebase conflicts launch a separate same-branch coding task whose
-prompt is limited to resolving that rebase, running format/typecheck/tests, and pushing without merge. Automation adds
-at most one new drift automation commit, verified to contain exactly the reference file. Rebased branches use a guarded
-`--force-with-lease=refs/heads/<branch>:<old-sha>` push; all other updates use a regular fast-forward push. The full
-branch diff still drives classification, so preserved non-reference work is labeled **Implementation/non-reference
-changes: Yes**. Only an original reference-only PR is automatically closed and its branch deleted when main is already
-aligned with current upstream, or a completed rebase leaves no diff. Any implementation, test, tooling, or other file
-keeps the PR open for review.
+production code. A dedicated maintenance workflow runs on every push to `main`, on schedule, and on manual dispatch.
+Like Renovate, it leaves a branch behind `main` alone unless it no longer rebases cleanly. It only tries the rebase and
+never pushes it; a conflict launches a separate same-branch coding task whose prompt is limited to resolving that
+rebase, running format/typecheck/tests, and pushing without merge. The daily publisher run fast-forwards or rebases its
+branch onto `origin/main`, preserving human/Copilot commits, and adds at most one new drift automation commit, verified
+to contain exactly the reference file. Rebased branches use a guarded `--force-with-lease=refs/heads/<branch>:<old-sha>`
+push; all other updates use a regular fast-forward push. The full branch diff still drives classification, so preserved
+non-reference work is labeled **Implementation/non-reference changes: Yes**. Only an original reference-only PR is
+automatically closed and its branch deleted when main is already aligned with current upstream. Any implementation,
+test, tooling, or other file keeps the PR open for review.
 
 After PR creation or a reference update, PAT-authored branch activity from `COPILOT_BOT_TOKEN` relies on its normal CI
 events and skips duplicate manual dispatch. With only `GITHUB_TOKEN`, the workflow makes one best-effort
@@ -414,7 +414,7 @@ An audit that finishes without committing findings is requested again by the nex
 
 Like Renovate, automation rebuilds an outdated branch instead of rebasing it: if the branch changes only the drift
 reference and `main`'s reference has moved since, it becomes `main` plus the current reference, in the same PR, followed
-by a new audit. A branch with any other change is rebased, and Copilot resolves conflicts.
+by a new audit. A branch with any other change is kept, and Copilot resolves conflicts.
 
 GitHub holds workflows for approval after Copilot pushes. The result workflow then starts CI itself and rebuilds "What
 this PR changes", but only when the branch itself changed nothing in `.github/`; otherwise it asks for approval. Bot

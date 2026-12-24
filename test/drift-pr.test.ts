@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
-import { spawnSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
+import { existsSync, writeFileSync } from "node:fs"
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
@@ -377,7 +378,7 @@ test("Copilot drift result workflow refreshes verification and dispatches CI saf
   assert.match(maintenance, /github\.event_name != 'push' \|\| steps\.maintain\.outputs\.rebuilt == 'true'/)
   assert.doesNotMatch(maintenance, /gh workflow run drift\.yml/)
   // Bot pushes run workflows without approval, so changed ones are never pushed.
-  for (const file of ["drift.yml", "drift-branch-maintenance.yml"]) {
+  for (const file of ["drift.yml"]) {
     const content = await readFile(`.github/workflows/${file}`, "utf8")
     assert.match(content, /git diff --quiet origin\/main HEAD -- \.github[\s\S]*?git push/)
   }
@@ -499,5 +500,48 @@ REPOSITORY=r GITHUB_REPOSITORY=r BRANCH=b DRIFT_BRANCH=b GITHUB_OUTPUT=/dev/null
       assert.equal(run.status, 0, run.stderr)
       assert.equal(run.stdout.includes("PROCEEDS"), proceeds, `${file} ${status}`)
     }
+  }
+})
+
+test("maintenance rebases a drift branch only when it conflicts, and never pushes that", async () => {
+  const content = await readFile(".github/workflows/drift-branch-maintenance.yml", "utf8")
+
+  const lines = content.split("\n")
+  const start = lines.findIndex((line) => line.includes("# Like Renovate, leave a branch alone"))
+  const indent = lines[start].indexOf("#")
+  const end = lines.findIndex((line, i) => i > start && line === `${" ".repeat(indent)}fi`)
+  const snippet = lines.slice(start, end + 1).join("\n")
+  // A branch that is only behind stays as it is; one that no longer rebases is reported.
+  for (const [file, conflict] of [
+    ["other", false],
+    ["reference", true],
+  ] as const) {
+    const dir = await mkdtemp(join(tmpdir(), "drift-trial-"))
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" })
+    const commit = (name: string, text: string) => {
+      writeFileSync(`${dir}/${name}`, text)
+      git("add", name)
+      git("commit", "-qm", name)
+    }
+    git("init", "-qb", "main")
+    commit("reference", "1")
+    git("switch", "-qc", "drift")
+    commit("reference", "2")
+    git("switch", "-q", "main")
+    commit(file, "3")
+    git("update-ref", "refs/remotes/origin/main", "main")
+    git("update-ref", "refs/remotes/origin/drift", "drift")
+    const before = git("rev-parse", "drift")
+
+    const run = spawnSync("bash", ["-c", `set -euo pipefail\n${snippet}`], {
+      cwd: dir,
+      env: { ...process.env, BRANCH: "drift", GITHUB_OUTPUT: `${dir}/output` },
+      encoding: "utf8",
+    })
+    assert.equal(run.status, 0, run.stderr)
+    assert.equal(existsSync(`${dir}/output`), conflict)
+    assert.equal(git("rev-parse", "drift"), before)
+    assert.doesNotMatch(snippet, /git push/)
   }
 })

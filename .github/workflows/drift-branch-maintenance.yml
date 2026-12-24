@@ -128,46 +128,22 @@ jobs:
             git push "--force-with-lease=refs/heads/$BRANCH:$old_sha" origin "HEAD:refs/heads/$BRANCH"
             echo "rebuilt=true" >> "$GITHUB_OUTPUT"
             final_sha="$(git rev-parse HEAD)"
-          elif ! git merge-base --is-ancestor origin/main "origin/$BRANCH"; then
-            git switch --track -c "$BRANCH" "origin/$BRANCH"
-            if git merge-base --is-ancestor HEAD origin/main; then
-              git merge --ff-only origin/main
-              git push origin "HEAD:refs/heads/$BRANCH"
-              echo "fast_forwarded=true" >> "$GITHUB_OUTPUT"
-            else
-              if ! GIT_EDITOR=: git \
-                -c user.name="opencode-drift[bot]" \
-                -c user.email="opencode-drift[bot]@users.noreply.github.com" \
-                rebase origin/main; then
-                if git ls-files -u | grep -q .; then
-                  echo "conflict=true" >> "$GITHUB_OUTPUT"
-                  git rebase --abort || true
-                  exit 0
-                fi
+          else
+            # Like Renovate, leave a branch alone unless it conflicts. The rebase is a trial and is never pushed.
+            git switch --detach "origin/$BRANCH"
+            if ! GIT_EDITOR=: git \
+              -c user.name="opencode-drift[bot]" \
+              -c user.email="opencode-drift[bot]@users.noreply.github.com" \
+              rebase origin/main; then
+              if git ls-files -u | grep -q .; then
+                echo "conflict=true" >> "$GITHUB_OUTPUT"
                 git rebase --abort || true
-                echo "::error::Automatic rebase failed without conflicts."
-                exit 1
-              fi
-              # A bot push runs the branch's workflows with secrets and without approval, so never push changed ones.
-              if ! git diff --quiet origin/main HEAD -- .github; then
-                echo "::warning::$BRANCH changes .github/; leaving the rebase to a human."
                 exit 0
               fi
-              git push "--force-with-lease=refs/heads/$BRANCH:$old_sha" origin "HEAD:refs/heads/$BRANCH"
-              echo "rebased=true" >> "$GITHUB_OUTPUT"
+              git rebase --abort || true
+              echo "::error::Trial rebase failed without conflicts."
+              exit 1
             fi
-
-            if git diff --quiet origin/main HEAD && [[ "$reference_only" == true ]]; then
-              jq -n --arg body "[Automated drift CI] Closed automatically after rebasing onto main: the branch has no remaining diff, and its original diff changed only \`$REFERENCE\`." '{body: $body}' > "$RUNNER_TEMP/close-comment.json"
-              gh api --method POST "/repos/$REPOSITORY/issues/$pr_number/comments" --input "$RUNNER_TEMP/close-comment.json" > /dev/null
-              gh api --method PATCH "/repos/$REPOSITORY/pulls/$pr_number" -f state=closed > /dev/null
-              git push origin --delete "$BRANCH"
-              echo "closed_rebased=true" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            final_sha="$(git rev-parse HEAD)"
-          else
-            echo "$BRANCH already contains origin/main; refreshing its PR evidence without changing the branch."
             final_sha="$old_sha"
           fi
 
