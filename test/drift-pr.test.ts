@@ -412,3 +412,26 @@ test("workflows download files unchanged", async () => {
     assert.doesNotMatch(await readFile(`.github/workflows/${name}`, "utf8"), /vnd\.github\.raw\+json"/, name)
   }
 })
+
+test("long notes are collapsed and audit bookkeeping is not listed as a change", () => {
+  const long = `Change classification: ${"path | decision | ".repeat(30)}`
+  const block = renderStatus("spec", ["drift/spec.json"], [findings[0], long, "No code change is needed."], copilot, [
+    passing,
+  ])
+  assert.match(
+    block,
+    /## Copilot's findings\n\n- No code change is needed\.\n\n<details>\n<summary>Copilot's full audit notes/,
+  )
+  assert.match(renderStatus("spec", [], ["The relay is unchanged."], copilot, [passing]), /gave \*\*no recommendation/)
+
+  const changes = renderClassification(
+    "spec",
+    ["drift/spec.json", "src/a.ts"],
+    [
+      { sha: "a".repeat(40), message: "Accept empty titles" },
+      { sha: "b".repeat(40), message: "Record upstream drift audit findings" },
+    ],
+  )
+  assert.match(changes, /Accept empty titles/)
+  assert.doesNotMatch(changes, /audit findings/)
+})

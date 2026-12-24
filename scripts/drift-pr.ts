@@ -20,6 +20,7 @@ export const scopes = {
 export const mandatoryDeliveryInstructions =
   'Record your findings for the human reviewer in a top-level "audit" array of the drift reference file (drift/spec.json or drift/opencode.json), and commit it even when no code changes are needed: it is the only part of your audit that reviewers see. ' +
   'The first string is exactly "Recommendation: merge" or "Recommendation: do not merge yet". For "do not merge yet", add one "Blocker: <what is wrong>. Fix: <what to do>. Details: <why, with evidence>." string per problem that makes merging wrong, and first fix every blocker you can fix yourself on this branch. ' +
+  "Each of these strings is one plain sentence under 200 characters for a reader who has not seen your log: no commit hashes, tables, file lists, or command output, which belong in your task output. " +
   'Start anything you could not check, but that does not block merging, with "Unverified: ". Add at most three more short plain-language sentences about what matters for this plugin and what you changed. ' +
   "If you commit implementation changes, reviewers read your commit messages in the PR description: state the outcome in a plain-language subject and explain why it was needed in one to three sentences in the message body. " +
   "Delivery contract: complete the substantive audit and report its classification, implications, exact format/typecheck/test commands and results, and any implementation changes in the task output. " +
@@ -213,7 +214,9 @@ function progress(findings: readonly string[], copilot: Check | undefined, check
   if (running.length) return `⏳ **${plural(running.length, "check")} still running**`
   if (!verification.length) return "⏳ **Waiting for checks**"
   if (!findings.length) return "Copilot left **no findings**, so judge the changes yourself"
-  return recommendation.test(findings[0]) ? "Copilot **recommends merging**" : "Audited by Copilot"
+  return recommendation.test(findings[0])
+    ? "Copilot **recommends merging**"
+    : "Copilot gave **no recommendation**, so judge the changes yourself"
 }
 
 /** The comment only points at the description, which holds everything. */
@@ -253,9 +256,12 @@ function statusBlock(
     .filter((note) => unverifiedPrefix.test(note))
     .map((note) => note.replace(unverifiedPrefix, ""))
   const other = notes.filter((note) => !unverifiedPrefix.test(note))
-  const bullets = (list: string[]) =>
+  // Copilot does not always keep to short sentences, so only those stay visible.
+  const short = other.filter((note) => note.length <= 240).slice(0, 3)
+  const long = other.filter((note) => !short.includes(note))
+  const bullets = (list: string[], length = 400) =>
     limited(
-      list.map((note) => `- ${plainText(note, 400)}`),
+      list.map((note) => `- ${plainText(note, length)}`),
       6,
     ).join("\n")
   // With named blockers, the remaining notes are background.
@@ -263,9 +269,9 @@ function statusBlock(
   return [
     head,
     ...(unverified.length ? [`**Not verified:**\n${bullets(unverified)}`] : []),
-    ...(other.length
-      ? [background ? details("Copilot's other notes", bullets(other)) : `## Copilot's findings\n\n${bullets(other)}`]
-      : []),
+    ...(short.length && !background ? [`## Copilot's findings\n\n${bullets(short)}`] : []),
+    ...(background && other.length ? [details("Copilot's other notes", bullets(other, 1_000))] : []),
+    ...(!background && long.length ? [details("Copilot's full audit notes", bullets(long, 1_000))] : []),
   ].join("\n\n")
 }
 
@@ -359,7 +365,8 @@ function commitBullet(commit: Commit) {
 export function renderClassification(scope: Scope, files: readonly string[], commits: readonly Commit[] = []) {
   const { reference } = scopes[scope]
   const unique = [...new Set(files)]
-  const work = commits.filter((commit) => !/^chore\(drift\): update \w+ reference$/m.test(commit.message))
+  const bookkeeping = /^chore\(drift\): update \w+ reference$|^.*\brecord\b.*\baudit (?:findings|notes?)\b/i
+  const work = commits.filter((commit) => !bookkeeping.test(commit.message.split("\n")[0]))
   const kinds = ["Code and configuration", "Tests", "Documentation", "Automation and tooling", "Tracking record"]
   const groups = kinds.flatMap((kind) => {
     const matches = unique.filter((file) => fileKind(file, reference) === kind)
