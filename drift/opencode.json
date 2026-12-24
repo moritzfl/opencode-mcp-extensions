@@ -4,7 +4,7 @@
     "OpenCode development": {
       "repo": "anomalyco/opencode",
       "ref": "dev",
-      "commit": "73a849eb62bcd94b77102c7e92c35815b9106b4b",
+      "commit": "e60e25eddc5211befda972dda6383bf2f15bcddc",
       "facts": {
         "MCP dependency: @modelcontextprotocol/client": "2.4.0",
         "MCP dependency: @modelcontextprotocol/core": "2.4.0",
@@ -43,7 +43,7 @@
       },
       "files": {
         "packages/core/src/flag/resolve.ts": "db9c1fa5573c06f2d09faade4995fce63d867c6f",
-        "packages/core/src/mcp/client.ts": "e04d01f28541f221dec6e1ad7274c53dd1efe928",
+        "packages/core/src/mcp/client.ts": "e786443b7d24ddcbc1b5c5e7c9ee83c1c3bbccbc",
         "packages/core/src/mcp/connection.ts": "4888bf1b6670816a6685d59d7edd6873311e336b",
         "packages/core/src/mcp/errors.ts": "e093e37d0037ccd81230cc8d1ba638fb0b0f8c4c",
         "packages/core/src/mcp/event-stream.ts": "b1bf84b90d4fc1d11e1fe3c377f281132822fa12",
@@ -63,8 +63,8 @@
         "packages/core/src/plugin/module.ts": "759dd9da3c31410b0fc4e48b8cdd8f76f46b069b",
         "packages/core/src/tool/plugin/mcp-events.ts": "8124e0c273b58c78ef9a3bfff2f00e0fffdd1735",
         "packages/core/src/tool/plugin/mcp-resource.ts": "ef28a6c9e4215ca96371e112445bcccbbbdab417",
-        "packages/desktop/Cargo.lock": "9c333413e54ac0a9fb302fbbce2f473dfc5dfed4",
-        "packages/desktop/Cargo.toml": "91b37493ebd80a195490cd6119054b77e1eb94fd",
+        "packages/desktop/Cargo.lock": "e4c1c69f25bb74b3660e93828ad1a84bc4b4314c",
+        "packages/desktop/Cargo.toml": "a96cb58ce468af5907e352c7f9b4c4561a25a26f",
         "packages/desktop/apps/desktop/src/plugin_host/aux_windows/dispatch.rs": "19f051b2ab48c95f420686c088b83dea78bc3c39",
         "packages/desktop/apps/desktop/src/plugin_host/aux_windows/host.rs": "68fefdc5a2a810f6c76788b6b6b609c5fa3eea5a",
         "packages/desktop/apps/desktop/src/plugin_host/aux_windows/machine.rs": "f8b9a4e92ccb87b855a6093d7f88af85d7eb9ce8",
