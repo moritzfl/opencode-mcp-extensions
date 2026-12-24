@@ -50,7 +50,7 @@ jobs:
         id: maintain
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.COPILOT_AGENT_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.COPILOT_BOT_TOKEN || secrets.GITHUB_TOKEN }}
           BRANCH: ${{ matrix.branch }}
           REFERENCE: ${{ matrix.reference }}
           CHECK: ${{ matrix.command }}
@@ -168,6 +168,7 @@ jobs:
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COPILOT_BOT_TOKEN: ${{ secrets.COPILOT_BOT_TOKEN }}
           COPILOT_AGENT_TOKEN: ${{ secrets.COPILOT_AGENT_TOKEN }}
           REPOSITORY: ${{ github.repository }}
           PR_NUMBER: ${{ steps.maintain.outputs.pr_number }}
@@ -175,11 +176,12 @@ jobs:
           FINAL_SHA: ${{ steps.maintain.outputs.final_sha }}
         run: |
           set -euo pipefail
+          COMMENT_TOKEN="${COPILOT_BOT_TOKEN:-$GITHUB_TOKEN}"
           if [[ -z "${COPILOT_AGENT_TOKEN:-}" ]]; then
             echo "::notice::COPILOT_AGENT_TOKEN is not configured; skipping Copilot audit task after evidence refresh."
             exit 0
           fi
-          GH_TOKEN="$GITHUB_TOKEN" gh pr view "$PR_NUMBER" --repo "$REPOSITORY" \
+          GH_TOKEN="$COMMENT_TOKEN" gh pr view "$PR_NUMBER" --repo "$REPOSITORY" \
             --json state,headRefOid,headRefName \
             --jq '[.state, .headRefOid, .headRefName] | @tsv' > "$RUNNER_TEMP/audit-pr-state.txt"
           IFS=$'\t' read -r pr_state head_sha head_ref < "$RUNNER_TEMP/audit-pr-state.txt"
@@ -191,7 +193,7 @@ jobs:
             echo "::notice::PR #$PR_NUMBER head changed after maintenance; a later run will audit the new head."
             exit 0
           fi
-          GH_TOKEN="$GITHUB_TOKEN" gh pr view "$PR_NUMBER" --repo "$REPOSITORY" --json body \
+          GH_TOKEN="$COMMENT_TOKEN" gh pr view "$PR_NUMBER" --repo "$REPOSITORY" --json body \
             --jq '.body' > "$RUNNER_TEMP/pr-body-before-audit.md"
           perl -0pi -e 's/\n\z//' "$RUNNER_TEMP/pr-body-before-audit.md"
           if [[ "$(node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" task-status "$head_sha" "$RUNNER_TEMP/pr-body-before-audit.md")" == true ]]; then
@@ -215,7 +217,7 @@ jobs:
             fi
             node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" \
               task-comment-payload "$REPOSITORY" "$PR_NUMBER" "$BRANCH" "$RUNNER_TEMP/copilot-audit-comment.json"
-            if ! GH_TOKEN="$COPILOT_AGENT_TOKEN" gh api --method POST \
+            if ! GH_TOKEN="$COMMENT_TOKEN" gh api --method POST \
               "/repos/$REPOSITORY/issues/$PR_NUMBER/comments" \
               --input "$RUNNER_TEMP/copilot-audit-comment.json" \
               > "$RUNNER_TEMP/copilot-audit-comment-response.json"; then
@@ -227,7 +229,7 @@ jobs:
             echo "::notice::Requested Copilot audit task for PR #$PR_NUMBER at $head_sha using GitHub Auto."
           fi
 
-          GH_TOKEN="$GITHUB_TOKEN" gh pr view "$PR_NUMBER" --repo "$REPOSITORY" \
+          GH_TOKEN="$COMMENT_TOKEN" gh pr view "$PR_NUMBER" --repo "$REPOSITORY" \
             --json state,headRefOid,headRefName \
             --jq '[.state, .headRefOid, .headRefName] | @tsv' > "$RUNNER_TEMP/audit-pr-head-after.txt"
           IFS=$'\t' read -r final_state final_sha final_ref < "$RUNNER_TEMP/audit-pr-head-after.txt"
@@ -235,19 +237,20 @@ jobs:
             echo "::warning::PR #$PR_NUMBER changed after task dispatch; marker was not written for $head_sha."
             exit 0
           fi
-          GH_TOKEN="$GITHUB_TOKEN" gh pr view "$PR_NUMBER" --repo "$REPOSITORY" --json body \
+          GH_TOKEN="$COMMENT_TOKEN" gh pr view "$PR_NUMBER" --repo "$REPOSITORY" --json body \
             --jq '.body' > "$RUNNER_TEMP/pr-body-after-audit.md"
           perl -0pi -e 's/\n\z//' "$RUNNER_TEMP/pr-body-after-audit.md"
           node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" \
             task-marker "$head_sha" "$RUNNER_TEMP/pr-body-after-audit.md"
-          GH_TOKEN="$GITHUB_TOKEN" gh pr edit "$PR_NUMBER" --repo "$REPOSITORY" \
+          GH_TOKEN="$COMMENT_TOKEN" gh pr edit "$PR_NUMBER" --repo "$REPOSITORY" \
             --body-file "$RUNNER_TEMP/pr-body-after-audit.md"
 
       - name: Request Copilot rebase task
         if: steps.maintain.outputs.conflict == 'true'
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.COPILOT_BOT_TOKEN || secrets.GITHUB_TOKEN }}
+          COPILOT_BOT_TOKEN: ${{ secrets.COPILOT_BOT_TOKEN }}
           COPILOT_AGENT_TOKEN: ${{ secrets.COPILOT_AGENT_TOKEN }}
           REPOSITORY: ${{ github.repository }}
           PR_NUMBER: ${{ steps.maintain.outputs.pr_number }}
@@ -256,6 +259,7 @@ jobs:
           HEAD_SHA: ${{ steps.maintain.outputs.old_sha }}
         run: |
           set -euo pipefail
+          COMMENT_TOKEN="${COPILOT_BOT_TOKEN:-$GITHUB_TOKEN}"
           if [[ -z "${COPILOT_AGENT_TOKEN:-}" ]]; then
             echo "::error::Rebase conflict on $BRANCH and COPILOT_AGENT_TOKEN is not configured."
             exit 1
@@ -288,7 +292,7 @@ jobs:
             fi
             node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" rebase-task-comment-payload \
               "$REPOSITORY" "$PR_NUMBER" "$BRANCH" "$MAIN_SHA" "$RUNNER_TEMP/rebase-comment.json"
-            GH_TOKEN="$COPILOT_AGENT_TOKEN" gh api --method POST "/repos/$REPOSITORY/issues/$PR_NUMBER/comments" \
+            GH_TOKEN="$COMMENT_TOKEN" gh api --method POST "/repos/$REPOSITORY/issues/$PR_NUMBER/comments" \
               --input "$RUNNER_TEMP/rebase-comment.json" > "$RUNNER_TEMP/rebase-comment-response.json"
           fi
           gh pr view "$PR_NUMBER" --json body --jq .body > "$RUNNER_TEMP/rebase-body-marked.md"

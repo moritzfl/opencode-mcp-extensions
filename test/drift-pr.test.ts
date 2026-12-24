@@ -73,7 +73,9 @@ test("drift PR body is human-first and keeps raw report collapsed", () => {
     ),
   )
   assert.ok(
-    body.includes("Direct Agent Tasks remain Copilot bot-authored; the PAT-attributed fallback is still automation."),
+    body.includes(
+      "Direct Agent Tasks remain Copilot bot-authored; PAT-authored fallback/request authorship may be moritzfl-bot when configured.",
+    ),
   )
   assert.ok(body.includes("## Upstream drift: OpenCode release and development source"))
   assert.ok(body.includes("### Summary"))
@@ -258,4 +260,46 @@ test("drift PR CLI renders, reclassifies, and marks tasks", async (t) => {
   await writeFile(body, "refreshed body\n")
   run("preserve-task", body, previous)
   assert.equal(await readFile(body, "utf8"), `refreshed body\n${taskMarker(head)}\n`)
+})
+
+test("Copilot drift result workflow refreshes verification and dispatches CI safely", async () => {
+  const workflow = await readFile(".github/workflows/copilot-drift-result.yml", "utf8")
+  assert.match(workflow, /check_run:\n    types: \[completed\]/)
+  assert.match(workflow, /actions: write/)
+  assert.match(workflow, /select\(\$event != "check_run" or \.head\.sha == \$head\)/)
+  assert.match(workflow, /--method PATCH/)
+  assert.match(workflow, /gh run list --workflow ci\.yml --branch/)
+  assert.match(workflow, /gh workflow run ci\.yml --ref/)
+  assert.match(workflow, /! grep -Fxq/)
+  assert.match(workflow, /def inline_code\(\$value\):/)
+  assert.match(workflow, /\"`\\\(\$value\)`\"/)
+})
+
+test("Copilot drift workflows split direct tasks from publication", async () => {
+  const [drift, maintenance, result] = await Promise.all([
+    readFile(".github/workflows/drift.yml", "utf8"),
+    readFile(".github/workflows/drift-branch-maintenance.yml", "utf8"),
+    readFile(".github/workflows/copilot-drift-result.yml", "utf8"),
+  ])
+  const workflows = `${drift}\n${maintenance}`
+  assert.match(workflows, /GH_TOKEN: \$\{\{ secrets\.COPILOT_BOT_TOKEN \|\| secrets\.GITHUB_TOKEN \}\}/)
+  assert.match(workflows, /COMMENT_TOKEN="\$\{COPILOT_BOT_TOKEN:-\$GITHUB_TOKEN\}"/)
+
+  const directTokens = [
+    ...workflows.matchAll(/GH_TOKEN="\$([A-Z0-9_]+)" gh api --method POST[\s\S]{0,120}?\/agents\/repos/g),
+  ].map((match) => match[1])
+  assert.equal(directTokens.length, 3)
+  for (const token of directTokens) {
+    assert.notEqual(token, "COMMENT_TOKEN")
+    assert.notEqual(token, "COPILOT_BOT_TOKEN")
+  }
+
+  const fallbackTokens = [
+    ...workflows.matchAll(/GH_TOKEN="\$([A-Z0-9_]+)" gh api --method POST[\s\S]{0,120}?\/repos\/\$REPOSITORY\/issues/g),
+  ].map((match) => match[1])
+  assert.equal(fallbackTokens.length, 3)
+  assert.deepEqual([...new Set(fallbackTokens)], ["COMMENT_TOKEN"])
+
+  assert.doesNotMatch(result, /COPILOT_BOT_TOKEN|COMMENT_TOKEN/)
+  assert.match(result, /GH_TOKEN: \$\{\{ secrets\.GITHUB_TOKEN \}\}/)
 })

@@ -112,7 +112,7 @@ jobs:
         if: steps.check.outputs.status == '1' && steps.baseline.outputs.skipped != 'true'
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.COPILOT_AGENT_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.COPILOT_BOT_TOKEN || secrets.GITHUB_TOKEN }}
           REPOSITORY: ${{ github.repository }}
           REFERENCE: ${{ matrix.reference }}
           BRANCH: ${{ matrix.branch }}
@@ -228,12 +228,12 @@ jobs:
         if: ${{ steps.publish.outputs.created == 'true' || steps.publish.outputs.reference_updated == 'true' }}
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.COPILOT_AGENT_TOKEN || secrets.GITHUB_TOKEN }}
-          COPILOT_AGENT_TOKEN: ${{ secrets.COPILOT_AGENT_TOKEN }}
+          GH_TOKEN: ${{ secrets.COPILOT_BOT_TOKEN || secrets.GITHUB_TOKEN }}
+          COPILOT_BOT_TOKEN: ${{ secrets.COPILOT_BOT_TOKEN }}
           BRANCH: ${{ matrix.branch }}
         run: |
           set -euo pipefail
-          if [[ -n "${COPILOT_AGENT_TOKEN:-}" ]]; then
+          if [[ -n "${COPILOT_BOT_TOKEN:-}" ]]; then
             echo "::notice::PAT-authored branch activity triggers normal CI; skipping duplicate dispatch for $BRANCH."
             exit 0
           fi
@@ -247,24 +247,26 @@ jobs:
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COPILOT_BOT_TOKEN: ${{ secrets.COPILOT_BOT_TOKEN }}
           COPILOT_AGENT_TOKEN: ${{ secrets.COPILOT_AGENT_TOKEN }}
           REPOSITORY: ${{ github.repository }}
           PR_NUMBER: ${{ steps.publish.outputs.pr_number }}
           BRANCH: ${{ matrix.branch }}
         run: |
           set -euo pipefail
+          COMMENT_TOKEN="${COPILOT_BOT_TOKEN:-$GITHUB_TOKEN}"
           if [ -z "${COPILOT_AGENT_TOKEN:-}" ]; then
             echo "::notice::COPILOT_AGENT_TOKEN is not configured; skipping automatic Copilot Agent Task. Deterministic drift PR automation completed."
             exit 0
           fi
-          GH_TOKEN="$GITHUB_TOKEN" gh pr view "$PR_NUMBER" --repo "$REPOSITORY" --json headRefOid,headRefName \
+          GH_TOKEN="$COMMENT_TOKEN" gh pr view "$PR_NUMBER" --repo "$REPOSITORY" --json headRefOid,headRefName \
             --jq '[.headRefOid, .headRefName] | @tsv' > "$RUNNER_TEMP/pr-head.txt"
           IFS=$'\t' read -r head_sha head_ref < "$RUNNER_TEMP/pr-head.txt"
           if [ "$head_ref" != "$BRANCH" ]; then
             echo "::error::PR #$PR_NUMBER head changed from $BRANCH to $head_ref; refusing an Agent Task against the wrong branch."
             exit 1
           fi
-          GH_TOKEN="$GITHUB_TOKEN" gh pr view "$PR_NUMBER" --repo "$REPOSITORY" --json body \
+          GH_TOKEN="$COMMENT_TOKEN" gh pr view "$PR_NUMBER" --repo "$REPOSITORY" --json body \
             --jq '.body' > "$RUNNER_TEMP/pr-body-before-task.md"
           if [ "$(node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" task-status "$head_sha" "$RUNNER_TEMP/pr-body-before-task.md")" = true ]; then
             echo "::notice::Copilot Agent Task was already requested for PR #$PR_NUMBER at $head_sha; skipping."
@@ -288,7 +290,7 @@ jobs:
             fi
             node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" \
               task-comment-payload "$REPOSITORY" "$PR_NUMBER" "$BRANCH" "$RUNNER_TEMP/copilot-task-comment.json"
-            if ! GH_TOKEN="$COPILOT_AGENT_TOKEN" gh api --method POST \
+            if ! GH_TOKEN="$COMMENT_TOKEN" gh api --method POST \
               "/repos/$REPOSITORY/issues/$PR_NUMBER/comments" \
               --input "$RUNNER_TEMP/copilot-task-comment.json" \
               > "$RUNNER_TEMP/copilot-task-comment-response.json"; then
@@ -300,11 +302,11 @@ jobs:
             echo "::notice::Requested Copilot Agent Task for PR #$PR_NUMBER at $head_sha using GitHub Auto model selection."
           fi
           # Record the marker only after the primary task or fallback comment succeeds.
-          GH_TOKEN="$GITHUB_TOKEN" gh pr view "$PR_NUMBER" --repo "$REPOSITORY" --json body \
+          GH_TOKEN="$COMMENT_TOKEN" gh pr view "$PR_NUMBER" --repo "$REPOSITORY" --json body \
             --jq '.body' > "$RUNNER_TEMP/pr-body-after-task.md"
           node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" \
             task-marker "$head_sha" "$RUNNER_TEMP/pr-body-after-task.md"
-          GH_TOKEN="$GITHUB_TOKEN" gh pr edit "$PR_NUMBER" --repo "$REPOSITORY" \
+          GH_TOKEN="$COMMENT_TOKEN" gh pr edit "$PR_NUMBER" --repo "$REPOSITORY" \
             --body-file "$RUNNER_TEMP/pr-body-after-task.md"
       - name: Report publication skip
         if: ${{ !cancelled() && (steps.baseline.outputs.skipped == 'true' || steps.publish.outputs.skipped == 'true') }}
