@@ -366,9 +366,9 @@ test("Copilot drift result workflow refreshes verification and dispatches CI saf
   assert.match(workflow, /actions: write/)
   assert.match(workflow, /select\(\$event != "check_run" or \.head\.sha == \$head\)/)
   assert.match(workflow, /--method PATCH/)
-  assert.match(workflow, /gh run list --workflow ci\.yml --branch/)
-  assert.match(workflow, /gh workflow run ci\.yml --ref/)
-  assert.match(workflow, /! grep -Fxq/)
+  // CI starts by itself only when the branch has main's workflows.
+  assert.match(workflow, /"\$head_tree" == "\$main_tree" \]\]; then\n +gh workflow run ci\.yml/)
+  assert.match(workflow, /drift-pr\.ts classify/)
   assert.match(workflow, /scripts\/drift-pr\.ts result/)
   assert.match(workflow, /workflow_run:\n    workflows: \[CI\]/)
   assert.match(workflow, /"action_required"/)
@@ -376,6 +376,11 @@ test("Copilot drift result workflow refreshes verification and dispatches CI saf
   // Pushes to main must not cause audits, neither directly nor through the publisher.
   assert.match(maintenance, /if: github\.event_name != 'push' && steps\.maintain\.outputs\.audit_ready == 'true'/)
   assert.doesNotMatch(maintenance, /gh workflow run drift\.yml/)
+  // Bot pushes run workflows without approval, so changed ones are never pushed.
+  for (const file of ["drift.yml", "drift-branch-maintenance.yml"]) {
+    const content = await readFile(`.github/workflows/${file}`, "utf8")
+    assert.match(content, /git diff --quiet origin\/main HEAD -- \.github[\s\S]*?git push/)
+  }
   assert.match(workflow, /git show "\$head_sha:\$reference"/)
   assert.match(workflow, /jq -j '\.body \/\/ ""' "\$current_file"/)
   assert.match(workflow, /gh api --method PATCH "\/repos\/\$REPOSITORY\/pulls\/\$pr_number"/)
