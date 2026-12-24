@@ -191,6 +191,11 @@ jobs:
             echo "skipped=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          # A bot push runs the branch's workflows with secrets and without approval, so never push changed ones.
+          if ! git diff --quiet origin/main HEAD -- .github; then
+            echo "::error::$BRANCH changes .github/; review it and push by hand."
+            exit 1
+          fi
           if [ "$branch_rebased" = true ]; then
             git push \
               "--force-with-lease=refs/heads/$BRANCH:$branch_old_sha" \
