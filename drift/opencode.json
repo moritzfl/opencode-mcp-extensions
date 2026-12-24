@@ -1,16 +1,10 @@
 {
   "format": 1,
-  "audit": [
-    "Recommendation: do not merge yet",
-    "The Events relay now accepts empty titles and still covers webhook-only servers and older hosts.",
-    "The report compares a newer upstream commit than the one recorded here, so a human should reconcile the range before marking it reviewed.",
-    "Native OpenCode 2.6.7 checks passed, but Desktop rendering remains unverified because the artifact feed could not be reached."
-  ],
   "sources": {
     "OpenCode development": {
       "repo": "anomalyco/opencode",
       "ref": "dev",
-      "commit": "e60e25eddc5211befda972dda6383bf2f15bcddc",
+      "commit": "e654298e91eaaa9c7f85722807dbd5a3b9f2ac2d",
       "facts": {
         "MCP dependency: @modelcontextprotocol/client": "2.4.0",
         "MCP dependency: @modelcontextprotocol/core": "2.4.0",
@@ -20,6 +14,7 @@
         "source reference: @modelcontextprotocol/client/ext/skills": "packages/core/src/mcp/client.ts",
         "source reference: @modelcontextprotocol/core/ext/skills": "packages/core/src/mcp/client.ts",
         "source reference: events/list": "packages/core/src/mcp/client.ts",
+        "source reference: events/poll": "packages/core/src/mcp/client.ts",
         "source reference: events/stream": "packages/core/src/mcp/client.ts",
         "source reference: io.modelcontextprotocol/events": "packages/core/src/mcp/client.ts",
         "source reference: io.modelcontextprotocol/subscriptionId": "packages/core/src/mcp/client.ts",
@@ -49,7 +44,7 @@
       },
       "files": {
         "packages/core/src/flag/resolve.ts": "db9c1fa5573c06f2d09faade4995fce63d867c6f",
-        "packages/core/src/mcp/client.ts": "e786443b7d24ddcbc1b5c5e7c9ee83c1c3bbccbc",
+        "packages/core/src/mcp/client.ts": "e0fd7d689a3cedd89452d7f736853c81d9b8c0f5",
         "packages/core/src/mcp/connection.ts": "4888bf1b6670816a6685d59d7edd6873311e336b",
         "packages/core/src/mcp/errors.ts": "e093e37d0037ccd81230cc8d1ba638fb0b0f8c4c",
         "packages/core/src/mcp/event-stream.ts": "b1bf84b90d4fc1d11e1fe3c377f281132822fa12",
@@ -67,7 +62,7 @@
         "packages/core/src/plugin/mcp-codemode-defaults.ts": "b5575020d072b0f82f30c05735f6796348c251dc",
         "packages/core/src/plugin/mcp-skill.ts": "410ea874ca5eb9c56130ee63b82ea4d81a5de619",
         "packages/core/src/plugin/module.ts": "759dd9da3c31410b0fc4e48b8cdd8f76f46b069b",
-        "packages/core/src/tool/plugin/mcp-events.ts": "8124e0c273b58c78ef9a3bfff2f00e0fffdd1735",
+        "packages/core/src/tool/plugin/mcp-events.ts": "ed4661b598c6529314b9db937969b5e92b433ed6",
         "packages/core/src/tool/plugin/mcp-resource.ts": "ef28a6c9e4215ca96371e112445bcccbbbdab417",
         "packages/desktop/Cargo.lock": "e4c1c69f25bb74b3660e93828ad1a84bc4b4314c",
         "packages/desktop/Cargo.toml": "a96cb58ce468af5907e352c7f9b4c4561a25a26f",
