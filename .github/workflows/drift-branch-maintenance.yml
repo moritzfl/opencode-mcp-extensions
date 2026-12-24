@@ -95,7 +95,7 @@ jobs:
           fi
           echo "aligned_status=$aligned_status" >> "$GITHUB_OUTPUT"
           if [[ "$reference_only" == true && "$aligned_status" == 0 ]]; then
-            gh pr close "$pr_number" --comment "Superseded by main: the current upstream reference is already aligned on \`$main_sha\`; this PR changed only \`$REFERENCE\`."
+            gh pr close "$pr_number" --comment "[Automated drift CI] Superseded by main: the current upstream reference is already aligned on \`$main_sha\`; this PR changed only \`$REFERENCE\`."
             git push origin --delete "$BRANCH"
             echo "closed_superseded=true" >> "$GITHUB_OUTPUT"
             exit 0
@@ -126,7 +126,7 @@ jobs:
             fi
 
             if git diff --quiet origin/main HEAD && [[ "$reference_only" == true ]]; then
-              gh pr close "$pr_number" --comment "Closed automatically after rebasing onto main: the branch has no remaining diff, and its original diff changed only \`$REFERENCE\`."
+              gh pr close "$pr_number" --comment "[Automated drift CI] Closed automatically after rebasing onto main: the branch has no remaining diff, and its original diff changed only \`$REFERENCE\`."
               git push origin --delete "$BRANCH"
               echo "closed_rebased=true" >> "$GITHUB_OUTPUT"
               exit 0
