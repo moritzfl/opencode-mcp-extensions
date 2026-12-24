@@ -472,3 +472,32 @@ current_head=h head_sha=h REPOSITORY=r GITHUB_REPOSITORY=r PR_NUMBER=1 RUNNER_TE
     }
   }
 })
+
+test("a drift branch is left alone while Copilot works on it", async () => {
+  for (const file of ["drift.yml", "drift-branch-maintenance.yml"]) {
+    const content = await readFile(`.github/workflows/${file}`, "utf8")
+
+    const lines = content.split("\n")
+    const start = lines.findIndex((line) => line.includes("# Leave the branch alone while Copilot"))
+    const end = lines.findIndex((line, i) => i > start && line.trim() === "fi")
+    const snippet = lines.slice(start, end + 1).join("\n")
+    for (const [status, proceeds] of [
+      ["in_progress", false],
+      ["queued", false],
+      ["completed", true],
+    ]) {
+      // Apply the real filter, so a broken expression fails here.
+      const runs = JSON.stringify([
+        { event: "pull_request", status: "in_progress" },
+        { event: "dynamic", status },
+      ])
+      const stubs = `set -euo pipefail
+gh() { jq "\${@: -1}" <<< '${runs}'; }
+REPOSITORY=r GITHUB_REPOSITORY=r BRANCH=b DRIFT_BRANCH=b GITHUB_OUTPUT=/dev/null`
+
+      const run = spawnSync("bash", ["-c", `${stubs}\n${snippet}\necho PROCEEDS`], { encoding: "utf8" })
+      assert.equal(run.status, 0, run.stderr)
+      assert.equal(run.stdout.includes("PROCEEDS"), proceeds, `${file} ${status}`)
+    }
+  }
+})

@@ -8,6 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: write
   pull-requests: write
 
@@ -68,6 +69,12 @@ jobs:
           pr_number="$(gh pr list --base main --head "$BRANCH" --state open --json number --jq '.[0].number // empty')"
           if [[ -z "$pr_number" ]]; then
             echo "No open PR for $BRANCH."
+            exit 0
+          fi
+          # Leave the branch alone while Copilot works on it: rewriting it could lose the audit.
+          if [[ "$(gh run list --repo "$REPOSITORY" --branch "$BRANCH" --limit 20 --json event,status \
+            --jq 'any(.[]; .event == "dynamic" and .status != "completed")')" == true ]]; then
+            echo "::notice::Copilot is working on $BRANCH; leaving it for the next run."
             exit 0
           fi
           git fetch --no-tags origin "refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
