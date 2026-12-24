@@ -8,7 +8,6 @@ on:
   workflow_dispatch:
 
 permissions:
-  actions: write
   contents: write
   pull-requests: write
 
@@ -152,8 +151,7 @@ jobs:
           git show "$final_sha:$REFERENCE" > "$RUNNER_TEMP/head-reference.json"
           if [[ "$aligned_status" == 1 ]] &&
              [[ "$(jq -cS .sources "$RUNNER_TEMP/head-reference.json")" != "$(jq -cS .sources "$RUNNER_TEMP/live-reference.json")" ]]; then
-            echo "Upstream moved past $BRANCH; dispatching the publisher to record it and refresh the description."
-            gh workflow run drift.yml --ref main
+            echo "Upstream moved past $BRANCH; keeping its description until the next publisher run."
             exit 0
           fi
 
@@ -187,7 +185,8 @@ jobs:
           echo "final_sha=$final_sha" >> "$GITHUB_OUTPUT"
           echo "audit_ready=true" >> "$GITHUB_OUTPUT"
       - name: Request Copilot audit task
-        if: steps.maintain.outputs.audit_ready == 'true'
+        # A push to main only involves Copilot to resolve conflicts, never for another audit.
+        if: github.event_name != 'push' && steps.maintain.outputs.audit_ready == 'true'
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -369,8 +369,9 @@ test("Copilot drift result workflow refreshes verification and dispatches CI saf
   assert.match(workflow, /workflow_run:\n    workflows: \[CI\]/)
   assert.match(workflow, /"action_required"/)
   const maintenance = await readFile(".github/workflows/drift-branch-maintenance.yml", "utf8")
-  assert.match(maintenance, /actions: write/)
-  assert.match(maintenance, /gh workflow run drift\.yml --ref main/)
+  // Pushes to main must not cause audits, neither directly nor through the publisher.
+  assert.match(maintenance, /if: github\.event_name != 'push' && steps\.maintain\.outputs\.audit_ready == 'true'/)
+  assert.doesNotMatch(maintenance, /gh workflow run drift\.yml/)
   assert.match(workflow, /git show "\$head_sha:\$reference"/)
   assert.match(workflow, /jq -j '\.body \/\/ ""' "\$current_file"/)
   assert.match(workflow, /gh api --method PATCH "\/repos\/\$REPOSITORY\/pulls\/\$pr_number"/)
