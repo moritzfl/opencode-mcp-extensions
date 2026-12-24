@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { test } from "node:test"
@@ -404,4 +404,11 @@ test("Copilot drift workflows split direct tasks from publication", async () => 
 
   assert.doesNotMatch(result, /COPILOT_BOT_TOKEN|COMMENT_TOKEN/)
   assert.match(result, /GH_TOKEN: \$\{\{ secrets\.GITHUB_TOKEN \}\}/)
+})
+
+test("workflows download files unchanged", async () => {
+  // gh rewrites \\u00xx escapes in +json responses, which broke the downloaded helper's regexes.
+  for (const name of await readdir(".github/workflows")) {
+    assert.doesNotMatch(await readFile(`.github/workflows/${name}`, "utf8"), /vnd\.github\.raw\+json"/, name)
+  }
 })

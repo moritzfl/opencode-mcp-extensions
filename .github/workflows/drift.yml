@@ -282,7 +282,8 @@ jobs:
             echo "::notice::Copilot Agent Task was already requested for PR #$PR_NUMBER at $head_sha; skipping."
             exit 0
           fi
-          gh api -H "Accept: application/vnd.github.raw+json" \
+          # Not raw+json: gh rewrites control-character escapes in anything it takes for JSON.
+          gh api -H "Accept: application/vnd.github.raw" \
             "/repos/$REPOSITORY/contents/$REFERENCE?ref=$head_sha" > "$RUNNER_TEMP/task-reference.json"
           if [ "$(node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" findings "$RUNNER_TEMP/task-reference.json")" = true ]; then
             echo "::notice::Copilot findings for these upstream versions are already committed; skipping a repeat audit."

@@ -51,7 +51,8 @@ jobs:
           fi
           gh api --paginate "repos/$REPOSITORY/pulls/$PR_NUMBER/commits?per_page=100" \
             --jq '.[] | "\(.sha)\u001f\(.commit.message)\u001e"' > "$RUNNER_TEMP/branch-commits.txt"
-          gh api -H "Accept: application/vnd.github.raw+json" \
+          # Not raw+json: gh rewrites control-character escapes in anything it takes for JSON.
+          gh api -H "Accept: application/vnd.github.raw" \
             "repos/$REPOSITORY/contents/$reference?ref=$HEAD_SHA" > "$RUNNER_TEMP/head-reference.json"
           gh pr view "$PR_NUMBER" --repo "$REPOSITORY" --json body --jq '.body' > "$RUNNER_TEMP/pr-body.md"
           node --experimental-strip-types scripts/drift-pr.ts \
