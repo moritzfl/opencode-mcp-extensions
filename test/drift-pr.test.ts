@@ -374,7 +374,7 @@ test("Copilot drift result workflow refreshes verification and dispatches CI saf
   assert.match(workflow, /"action_required"/)
   const maintenance = await readFile(".github/workflows/drift-branch-maintenance.yml", "utf8")
   // Pushes to main must not cause audits, neither directly nor through the publisher.
-  assert.match(maintenance, /if: github\.event_name != 'push' && steps\.maintain\.outputs\.audit_ready == 'true'/)
+  assert.match(maintenance, /github\.event_name != 'push' \|\| steps\.maintain\.outputs\.rebuilt == 'true'/)
   assert.doesNotMatch(maintenance, /gh workflow run drift\.yml/)
   // Bot pushes run workflows without approval, so changed ones are never pushed.
   for (const file of ["drift.yml", "drift-branch-maintenance.yml"]) {

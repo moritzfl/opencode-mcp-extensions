@@ -408,6 +408,10 @@ events and skips duplicate manual dispatch. With only `GITHUB_TOKEN`, the workfl
 can suppress bot-authored events. Later reviewer pushes trigger normal PR workflows. The initial body is already
 classified.
 
+Like Renovate, automation rebuilds an outdated branch instead of rebasing it: if the branch changes only the drift
+reference and `main`'s reference has moved since, it becomes `main` plus the current reference, in the same PR, followed
+by a new audit. A branch with any other change is rebased, and Copilot resolves conflicts.
+
 GitHub holds workflows for approval after Copilot pushes. The result workflow then starts CI itself and rebuilds "What
 this PR changes", but only when the branch's `.github/` is identical to `main`'s; otherwise it asks for approval. Bot
 pushes run workflows without approval, so publication and maintenance never push a branch that changes `.github/`.

@@ -109,7 +109,19 @@ jobs:
             exit 0
           fi
 
-          if ! git merge-base --is-ancestor origin/main "origin/$BRANCH"; then
+          if [[ "$reference_only" == true && "$aligned_status" == 1 ]] &&
+             ! git diff --quiet "$(git merge-base origin/main "origin/$BRANCH")" origin/main -- "$REFERENCE"; then
+            # Like Renovate: a branch holding nothing but an outdated reference is rebuilt, not rebased.
+            git switch -C "$BRANCH" origin/main
+            cp "$RUNNER_TEMP/live-reference.json" "$REFERENCE"
+            git add -- "$REFERENCE"
+            git -c user.name="opencode-drift[bot]" \
+              -c user.email="opencode-drift[bot]@users.noreply.github.com" \
+              commit -m "chore(drift): update $SCOPE reference"
+            git push "--force-with-lease=refs/heads/$BRANCH:$old_sha" origin "HEAD:refs/heads/$BRANCH"
+            echo "rebuilt=true" >> "$GITHUB_OUTPUT"
+            final_sha="$(git rev-parse HEAD)"
+          elif ! git merge-base --is-ancestor origin/main "origin/$BRANCH"; then
             git switch --track -c "$BRANCH" "origin/$BRANCH"
             if git merge-base --is-ancestor HEAD origin/main; then
               git merge --ff-only origin/main
@@ -190,8 +202,10 @@ jobs:
           echo "final_sha=$final_sha" >> "$GITHUB_OUTPUT"
           echo "audit_ready=true" >> "$GITHUB_OUTPUT"
       - name: Request Copilot audit task
-        # A push to main only involves Copilot to resolve conflicts, never for another audit.
-        if: github.event_name != 'push' && steps.maintain.outputs.audit_ready == 'true'
+        # A push to main never repeats an audit. It audits only a rebuilt branch, which has a new baseline.
+        if: >-
+          (github.event_name != 'push' || steps.maintain.outputs.rebuilt == 'true') &&
+          steps.maintain.outputs.audit_ready == 'true'
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
