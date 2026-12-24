@@ -270,9 +270,10 @@ jobs:
             echo "::error::Rebase conflict on $BRANCH and COPILOT_AGENT_TOKEN is not configured."
             exit 1
           fi
-          gh pr view "$PR_NUMBER" --repo "$REPOSITORY" --json state,headRefOid,headRefName \
-            --jq '[.state, .headRefOid, .headRefName] | @tsv' > "$RUNNER_TEMP/rebase-pr-state.txt"
-          IFS=$'\t' read -r pr_state head_sha head_ref < "$RUNNER_TEMP/rebase-pr-state.txt"
+          gh api "/repos/$REPOSITORY/pulls/$PR_NUMBER" > "$RUNNER_TEMP/rebase-pr-state.json"
+          pr_state="$(jq -r '.state | ascii_upcase' "$RUNNER_TEMP/rebase-pr-state.json")"
+          head_sha="$(jq -r .head.sha "$RUNNER_TEMP/rebase-pr-state.json")"
+          head_ref="$(jq -r .head.ref "$RUNNER_TEMP/rebase-pr-state.json")"
           if [[ "$pr_state" != "OPEN" || "$head_ref" != "$BRANCH" || "$head_sha" != "$HEAD_SHA" ]]; then
             echo "::notice::PR #$PR_NUMBER is closed or changed; skipping Copilot rebase task."
             exit 0
