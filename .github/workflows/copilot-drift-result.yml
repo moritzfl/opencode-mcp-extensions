@@ -137,6 +137,9 @@ jobs:
                 git show -s --format='%h %s' "$commit" >> "$commits_file"
               fi
             done < <(git rev-list "$merge_base..$head_sha")
+            implementation_commit_count=$(grep -c . "$commits_file" || true)
+            verdict=$(node --experimental-strip-types scripts/drift-pr.ts \
+              verdict-text "$head_sha" "$run_conclusion" "$implementation_commit_count")
 
             ci_heads_file="$RUNNER_TEMP/copilot-drift-ci-heads-$pr_number.txt"
             gh run list --workflow ci.yml --branch "$head_ref" --limit 100 --json headSha \
@@ -158,7 +161,7 @@ jobs:
             gh api "/repos/$REPOSITORY/commits/$head_sha/check-runs?per_page=100" > "$checks_file"
 
             current_file="$RUNNER_TEMP/copilot-drift-current-$pr_number.json"
-            gh pr view "$pr_number" --repo "$REPOSITORY" --json state,headRefOid,headRefName \
+            gh pr view "$pr_number" --repo "$REPOSITORY" --json state,body,headRefOid,headRefName \
               > "$current_file"
             if [[ "$(jq -r '.state' "$current_file")" != "OPEN" ||
                   "$(jq -r '.headRefOid' "$current_file")" != "$head_sha" ||
@@ -167,15 +170,30 @@ jobs:
               continue
             fi
 
+            current_body_file="$RUNNER_TEMP/copilot-drift-current-body-$pr_number.md"
+            verdict_body_file="$RUNNER_TEMP/copilot-drift-verdict-body-$pr_number.md"
+            jq -j '.body // ""' "$current_file" > "$current_body_file"
+            cp "$current_body_file" "$verdict_body_file"
+            node --experimental-strip-types scripts/drift-pr.ts verdict \
+              "$head_sha" "$run_conclusion" "$implementation_commit_count" "$details_url" "$verdict_body_file"
+            if ! cmp -s "$current_body_file" "$verdict_body_file"; then
+              jq -n --rawfile body "$verdict_body_file" '{body: $body}' \
+                > "$RUNNER_TEMP/copilot-drift-verdict-body-$pr_number.json"
+              gh api --method PATCH "/repos/$REPOSITORY/pulls/$pr_number" \
+                --input "$RUNNER_TEMP/copilot-drift-verdict-body-$pr_number.json" > /dev/null
+              echo "::notice::Updated Copilot verdict in PR #$pr_number body for head $head_sha."
+            else
+              echo "::notice::Copilot verdict in PR #$pr_number body is current."
+            fi
+
             body_file="$RUNNER_TEMP/copilot-drift-body-$pr_number.md"
             jq -n \
               --arg conclusion "$run_conclusion" \
+              --arg verdict "$verdict" \
               --arg details_url "$details_url" \
-              --arg check_id "$check_id" \
               --arg marker "$marker" \
               --arg branch "$head_ref" \
               --arg head_short "${head_sha:0:12}" \
-              --arg head_sha "$head_sha" \
               --arg base_ref "$base_ref" \
               --slurpfile changed_files "$files_file" \
               --slurpfile checks "$checks_file" \
@@ -193,24 +211,25 @@ jobs:
                ([
                  "[Automated Copilot audit]",
                  "",
-                 ("- **Copilot check:** **\($conclusion)** (check `\($check_id)`) — " + if $details_url != "" then "[run details](\($details_url))" else "run details unavailable" end),
-                 "- **Branch / head:** `\($branch)` / `\($head_short)` (`\($head_sha)`, base `\($base_ref)`)",
+                 $verdict,
+                 ("- **Run:** **\($conclusion)** — " + if $details_url != "" then "[view audit run](\($details_url))" else "run details unavailable" end),
+                 "- **Branch / head:** `\($branch)` / `\($head_short)` (base `\($base_ref)`)",
                  "",
                  "### Copilot commits",
                  "",
-                 (if ($copilot_commits | length) > 0 then ($copilot_commits | map("- `" + (capture("^(?<sha>[^ ]+)").sha) + "` " + (sub("^[^ ]+ "; ""))) | join("\n")) else "No Copilot implementation commit was pushed; review the run log and audit pack before merge." end),
+                 (if ($copilot_commits | length) > 0 then ($copilot_commits | map("- `" + (capture("^(?<sha>[^ ]+)").sha) + "` " + (sub("^[^ ]+ "; ""))) | join("\n")) else "No implementation commit was pushed." end),
                  "",
                  ("### Changed files (\($changed | length))"),
                  "",
                  (if ($changed | length) > 0 then ($changed | .[:20] | map("- " + inline_code(.)) | join("\n")) else "No changed files reported." end),
                  (if ($changed | length) > 20 then "\n... and \(($changed | length) - 20) more." else "" end),
                  "",
-                 "### Verification checks snapshot",
+                 "### Checks",
                  "",
-                 (if ($check_runs | length) > 0 then ($check_runs | map("- **" + ((.name // "unknown") | gsub("\\*"; "\\\\*")) + "**: `" + (.status // "unknown") + "` / `" + (.conclusion // "pending") + "`" + (if (.details_url // "") != "" then " — [details](\(.details_url))" else "" end)) | join("\n")) else "No check runs were available on the current head." end),
-                 (if (($checks[0].total_count // 0) > 30) then "\nOnly the first 30 named checks are shown." else "" end),
+                 (if ($check_runs | length) > 0 then ($check_runs | map("- **" + ((.name // "unknown") | gsub("\\*"; "\\\\*")) + ":** `" + (.conclusion // .status // "pending") + "`" + (if (.details_url // "") != "" then " — [details](\(.details_url))" else "" end)) | join("\n")) else "No checks were available on the current head." end),
+                 (if (($checks[0].total_count // 0) > 30) then "\nOnly the first 30 checks are shown." else "" end),
                  "",
-                 ("This is a workflow-generated completion summary. Detailed agent run: " + if $details_url != "" then $details_url else "unavailable" end + "; final human merge decision required."),
+                 "- **Human decision:** Review the audit and verification evidence before merge.",
                  "",
                  $marker
                ] | join("\n"))' -r > "$body_file"
