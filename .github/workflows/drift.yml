@@ -150,7 +150,7 @@ jobs:
           branch_rebased=false
           branch_old_sha=
           if git ls-remote --exit-code --heads origin "refs/heads/$BRANCH" >/dev/null 2>&1; then
-            git fetch --no-tags origin "refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
+            git fetch --no-tags origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
             branch_old_sha=$(git rev-parse "refs/remotes/origin/$BRANCH")
             git switch --track -c "$BRANCH" "origin/$BRANCH"
             merge_base=$(git merge-base origin/main HEAD)

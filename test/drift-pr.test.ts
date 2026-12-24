@@ -596,3 +596,12 @@ test("drift workflows commit as the bot and re-author only finished, unchanged-w
   )
   assert.match(publish!, /^ +needs: reauthor\n/)
 })
+
+test("drift branch fetches accept rewritten history", async () => {
+  for (const file of ["drift.yml", "drift-branch-maintenance.yml"]) {
+    const content = await readFile(`.github/workflows/${file}`, "utf8")
+    const fetches = content.split("\n").filter((line) => /git fetch .*refs\/heads\/\$BRANCH:/.test(line))
+    assert.ok(fetches.length > 0, file)
+    for (const line of fetches) assert.ok(line.includes('"+refs/heads/$BRANCH:'), `${file}: ${line}`)
+  }
+})
