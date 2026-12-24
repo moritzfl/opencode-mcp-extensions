@@ -8,6 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: write
   contents: write
   pull-requests: write
 
@@ -95,6 +96,11 @@ jobs:
             exit "$aligned_status"
           fi
           echo "aligned_status=$aligned_status" >> "$GITHUB_OUTPUT"
+          if [[ "$aligned_status" == 1 ]]; then
+            bun run "$CHECK" --write-baseline > /dev/null
+            cp "$REFERENCE" "$RUNNER_TEMP/live-reference.json"
+            git restore --worktree -- "$REFERENCE"
+          fi
           if [[ "$reference_only" == true && "$aligned_status" == 0 ]]; then
             jq -n --arg body "[Automated drift CI] Superseded by main: the current upstream reference is already aligned on \`$main_sha\`; this PR changed only \`$REFERENCE\`." '{body: $body}' > "$RUNNER_TEMP/close-comment.json"
             gh api --method POST "/repos/$REPOSITORY/issues/$pr_number/comments" --input "$RUNNER_TEMP/close-comment.json" > /dev/null
@@ -142,11 +148,19 @@ jobs:
             final_sha="$old_sha"
           fi
 
+          # Never describe upstream versions the branch does not record. The publisher updates both together.
+          git show "$final_sha:$REFERENCE" > "$RUNNER_TEMP/head-reference.json"
+          if [[ "$aligned_status" == 1 ]] &&
+             [[ "$(jq -cS .sources "$RUNNER_TEMP/head-reference.json")" != "$(jq -cS .sources "$RUNNER_TEMP/live-reference.json")" ]]; then
+            echo "Upstream moved past $BRANCH; dispatching the publisher to record it and refresh the description."
+            gh workflow run drift.yml --ref main
+            exit 0
+          fi
+
           git diff --name-only "origin/main...$final_sha" > "$RUNNER_TEMP/drift-files.txt"
           git log --reverse --format='%H%x1f%B%x1e' "origin/main..$final_sha" > "$RUNNER_TEMP/branch-commits.txt"
           # Build with the trusted helper from main, then preserve task markers and any status for this head.
           git show origin/main:scripts/drift-pr.ts > "$RUNNER_TEMP/drift-pr.ts"
-          git show "$final_sha:$REFERENCE" > "$RUNNER_TEMP/head-reference.json"
           node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" \
             body "$SCOPE" "$RUNNER_TEMP/main-drift-report.txt" "$RUNNER_TEMP/drift-files.txt" \
             "$RUNNER_TEMP/branch-commits.txt" "$final_sha" "$RUNNER_TEMP/head-reference.json" "$RUNNER_TEMP/pr-body.md"
