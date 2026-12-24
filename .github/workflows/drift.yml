@@ -107,6 +107,19 @@ jobs:
             exit 0
           fi
           cp -- "$REFERENCE" "$RUNNER_TEMP/$SCOPE.reference.json"
+      - name: Commit as the bot account
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.COPILOT_BOT_TOKEN }}
+        run: |
+          set -euo pipefail
+          # Without a bot token, the workflow's default identity stays.
+          [[ -n "$GH_TOKEN" ]] || exit 0
+          identity="$(gh api user --jq '"\(.login) \(.id)+\(.login)@users.noreply.github.com"')"
+          read -r name email <<< "$identity"
+          printf '%s\n' "GIT_AUTHOR_NAME=$name" "GIT_AUTHOR_EMAIL=$email" \
+            "GIT_COMMITTER_NAME=$name" "GIT_COMMITTER_EMAIL=$email" >> "$GITHUB_ENV"
+
       - name: Create or update review PR
         id: publish
         if: steps.check.outputs.status == '1' && steps.baseline.outputs.skipped != 'true'

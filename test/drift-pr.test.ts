@@ -29,6 +29,7 @@ import {
   replaceClassification,
   replaceReviewVerdict,
 } from "../scripts/drift-pr.ts"
+import { reauthor } from "../scripts/reauthor-copilot.ts"
 
 const head = "a".repeat(40)
 const next = "b".repeat(40)
@@ -415,7 +416,7 @@ test("Copilot drift workflows split direct tasks from publication", async () => 
   assert.equal(fallbackTokens.length, 3)
   assert.deepEqual([...new Set(fallbackTokens)], ["COMMENT_TOKEN"])
 
-  assert.doesNotMatch(result, /COPILOT_BOT_TOKEN|COMMENT_TOKEN/)
+  assert.doesNotMatch(result.split("\n  publish:\n")[1]!, /COPILOT_BOT_TOKEN|COMMENT_TOKEN/)
   assert.match(result, /GH_TOKEN: \$\{\{ secrets\.GITHUB_TOKEN \}\}/)
 })
 
@@ -546,4 +547,52 @@ test("maintenance rebases a drift branch only when it conflicts, and never pushe
     assert.equal(git("rev-parse", "drift"), before)
     assert.doesNotMatch(snippet, /git push/)
   }
+})
+
+test("Copilot's commits are re-authored as the bot", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "drift-author-"))
+  const owner = "1+owner@users.noreply.github.com"
+  const copilot = "Co-authored-by: copilot-swe-agent[bot] <198982749+Copilot@users.noreply.github.com>"
+  const git = (...args: string[]) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf8" }).trim()
+  const commit = (subject: string, author: string, body = "") => {
+    writeFileSync(`${dir}/${subject}`, subject)
+    git("add", subject)
+    git("-c", "user.name=c", "-c", "user.email=c@c", "commit", "-qm", subject, "-m", body, `--author=a <${author}>`)
+    return git("rev-parse", "HEAD")
+  }
+  const log = (head: string) => git("log", "--reverse", "--format=%s|%ae|%ce|%T", `${base}..${head}`).split("\n")
+  git("init", "-qb", "main")
+  const base = commit("base", "h@h")
+  const reference = commit("reference", "h@h")
+  assert.equal(reauthor(dir, base, reference, "owner", "bot", "2+bot@x"), reference)
+  commit("audit", owner, copilot)
+  commit("direct", "198982749+Copilot@users.noreply.github.com", `Co-authored-by: me <${owner}>`)
+  const head = commit("human", "h@h")
+  const trees = log(head).map((line) => line.split("|")[3])
+
+  const rewritten = reauthor(dir, base, head, "owner", "bot", "2+bot@x")
+  assert.deepEqual(
+    log(rewritten),
+    ["reference|h@h|c@c", "audit|2+bot@x|2+bot@x", "direct|2+bot@x|2+bot@x", "human|h@h|c@c"].map(
+      (line, i) => `${line}|${trees[i]}`,
+    ),
+  )
+  // Everything before Copilot's first commit keeps its identity.
+  assert.equal(git("rev-parse", `${rewritten}~3`), reference)
+  const messages = git("log", "--format=%B", `${base}..${rewritten}`)
+  assert.equal(messages.includes(owner), false)
+  assert.equal(messages.split(copilot).length, 3)
+  assert.equal(reauthor(dir, base, rewritten, "owner", "bot", "2+bot@x"), rewritten)
+})
+
+test("drift workflows commit as the bot and re-author only finished, unchanged-workflow branches", async () => {
+  for (const file of ["drift.yml", "drift-branch-maintenance.yml"]) {
+    assert.match(await readFile(`.github/workflows/${file}`, "utf8"), /name: Commit as the bot account/)
+  }
+  const [job, publish] = (await readFile(".github/workflows/copilot-drift-result.yml", "utf8")).split("\n  publish:\n")
+  assert.match(
+    job!,
+    /\[\[ "\$busy" != true \]\] \|\| continue[\s\S]*?git diff --quiet "\$base" "\$head" -- \.github \|\| continue[\s\S]*?force-with-lease/,
+  )
+  assert.match(publish!, /^ +needs: reauthor\n/)
 })

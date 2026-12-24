@@ -23,9 +23,59 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # A Copilot session commits in the name of the account that started it. Name the bot instead.
+  reauthor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+      - name: Re-author Copilot commits as the bot account
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.COPILOT_BOT_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "::notice::No bot token; leaving Copilot's commits as they are."
+            exit 0
+          fi
+          identity="$(gh api user --jq '"\(.login) \(.id)+\(.login)@users.noreply.github.com"')"
+          read -r name email <<< "$identity"
+          [[ "$name" != "$OWNER" ]] || exit 0
+          gh auth setup-git
+          for branch in drift/mcp-spec drift/opencode-source; do
+            pr_number="$(gh pr list --base main --head "$branch" --state open --json number --jq '.[0].number // empty')"
+            [[ -n "$pr_number" ]] || continue
+            # Wait until Copilot has finished, so no later push of its session is lost.
+            busy="$(gh run list --branch "$branch" --limit 20 --json event,status \
+              --jq 'any(.[]; .event == "dynamic" and .status != "completed")')"
+            [[ "$busy" != true ]] || continue
+            git fetch --no-tags origin "+refs/heads/$branch:refs/remotes/origin/$branch"
+            head="$(git rev-parse "origin/$branch")"
+            base="$(git merge-base origin/main "$head")"
+            # A bot push runs the branch's workflows with secrets and without approval, so never push changed ones.
+            git diff --quiet "$base" "$head" -- .github || continue
+            new="$(node --experimental-strip-types scripts/reauthor-copilot.ts "$base" "$head" "$OWNER" "$name" "$email")"
+            [[ "$new" != "$head" ]] || continue
+            git push "--force-with-lease=refs/heads/$branch:$head" origin "$new:refs/heads/$branch"
+            echo "::notice::Re-authored Copilot's commits on $branch: $head -> $new."
+          done
+
   publish:
+    needs: reauthor
     if: >-
-      github.event_name != 'check_run' || github.event.check_run.action == 'completed'
+      !cancelled() && (github.event_name != 'check_run' || github.event.check_run.action == 'completed')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
