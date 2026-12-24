@@ -11,7 +11,7 @@ import { createInterface } from "node:readline"
 import { setTimeout as delay } from "node:timers/promises"
 import { fromJsonSchema, SUBSCRIPTION_ID_META_KEY, type Client } from "@modelcontextprotocol/client"
 import { followWebhook, receiver } from "../src/events/webhook.ts"
-import { eventList, pollResult, type EventRequest, type EventStream } from "../src/events/protocol.ts"
+import { eventList, nextPollDelayMs, pollResult, type EventRequest, type EventStream } from "../src/events/protocol.ts"
 import { discovery, distFile, http, mcp, prefix, stdio, until, context } from "./helpers.ts"
 
 const capabilities = { extensions: { [prefix + "events"]: {} } }
@@ -179,6 +179,13 @@ test("poll results treat an omitted replay cursor as null", async () => {
     assert.deepEqual(await validate(result), { value: { ...batch, cursor: null } })
   }
   assert.ok((await validate({ ...batch, cursor: 0 })).issues)
+})
+
+test("poll delay enforces a three-second floor and timer maximum", () => {
+  assert.equal(nextPollDelayMs(0), 3000)
+  assert.equal(nextPollDelayMs(1000), 3000)
+  assert.equal(nextPollDelayMs(60000), 60000)
+  assert.equal(nextPollDelayMs(2147483648), 2147483647)
 })
 
 test("poll relay advances the cursor only after the last event of a batch", async (t) => {

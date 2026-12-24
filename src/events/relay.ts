@@ -14,6 +14,7 @@ import {
   relayConfig,
   occurrence,
   pollResult,
+  nextPollDelayMs,
   eventType,
   listEventTypes,
   subscribeParams,
@@ -149,8 +150,7 @@ async function follow(id: string | number, params: typeof subscribeParams.Type, 
         await notify("heartbeat", { cursor: batch.cursor })
         position = batch.cursor
       }
-      if (!batch.hasMore || !batch.events.length)
-        await sleep(Math.min(2147483647, Math.max(1000, batch.nextPollMs)), undefined, { signal })
+      if (!batch.hasMore || !batch.events.length) await sleep(nextPollDelayMs(batch.nextPollMs), undefined, { signal })
     }
   } finally {
     clearInterval(heartbeat)

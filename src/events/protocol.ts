@@ -57,6 +57,7 @@ export const pollResult = S.toStandardSchemaV1(
     nextPollMs: S.Int.check(S.isGreaterThanOrEqualTo(0)),
   }),
 )
+export const nextPollDelayMs = (requested: number) => Math.min(2_147_483_647, Math.max(3_000, requested))
 export const subscribeParams = S.Struct({
   name: text,
   arguments: S.optionalKey(S.JsonObject),

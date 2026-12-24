@@ -1,5 +1,11 @@
 {
   "format": 1,
+  "audit": [
+    "Recommendation: merge",
+    "Relay polling now honors the upstream three-second minimum, while cursor-safe batches and downstream push delivery remain unchanged.",
+    "Optional event titles, including empty and absent values, are covered; remaining upstream changes are host-side schema/automation logic or a reverted Rune pin.",
+    "Unverified: Desktop rendering was not run; the feed lists checksummed v2.6.7 AppImages, but no local AppImage or native `opencode` CLI is present."
+  ],
   "sources": {
     "OpenCode development": {
       "repo": "anomalyco/opencode",
