@@ -53,6 +53,10 @@ function instructionsForHead(headRef: string) {
   }
   return copilotInstructions
 }
+// Copilot runs an Agent Task on a PR as "address the review comments". Without this it stops because there are none.
+const DIRECT_TASK =
+  "This message is your task. There are no review comments to address, so do not stop for lack of them: do all of the work below and commit the result."
+
 export const copilotRebaseInstructions =
   "Resolve only the rebase of the current drift PR branch onto the specified main commit. " +
   "Preserve every existing branch commit and resolution intent, use rebase (never merge), push the same branch, " +
@@ -606,7 +610,7 @@ function assertTaskTarget(repository: string, prNumber: number, headRef: string)
 export function taskPayload(repository: string, prNumber: number, headRef: string) {
   assertTaskTarget(repository, prNumber, headRef)
   return {
-    prompt: `${instructionsForHead(headRef)} Repository: ${repository}. Pull request: #${prNumber}. Work on head branch ${headRef}.`,
+    prompt: `${DIRECT_TASK} ${instructionsForHead(headRef)} Repository: ${repository}. Pull request: #${prNumber}. Work on head branch ${headRef}.`,
     base_ref: "main",
     head_ref: headRef,
     create_pull_request: false,
@@ -624,7 +628,7 @@ export function rebaseTaskPayload(repository: string, prNumber: number, headRef:
   assertTaskTarget(repository, prNumber, headRef)
   const baseSha = fullHeadSha(mainSha)
   return {
-    prompt: `${copilotRebaseInstructions} Repository: ${repository}. Pull request: #${prNumber}. Work on head branch ${headRef}. Rebase it onto main commit ${baseSha}, then push the same branch.`,
+    prompt: `${DIRECT_TASK} ${copilotRebaseInstructions} Repository: ${repository}. Pull request: #${prNumber}. Work on head branch ${headRef}. Rebase it onto main commit ${baseSha}, then push the same branch.`,
     base_ref: "main",
     head_ref: headRef,
     create_pull_request: false,
