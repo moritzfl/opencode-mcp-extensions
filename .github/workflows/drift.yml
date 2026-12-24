@@ -133,7 +133,14 @@ jobs:
             git fetch --no-tags origin "refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
             branch_old_sha=$(git rev-parse "refs/remotes/origin/$BRANCH")
             git switch --track -c "$BRANCH" "origin/$BRANCH"
-            if ! git merge-base --is-ancestor origin/main HEAD; then
+            merge_base=$(git merge-base origin/main HEAD)
+            if [ "$(git diff --name-only "$merge_base" HEAD)" = "$REFERENCE" ] &&
+              ! git diff --quiet "$merge_base" origin/main -- "$REFERENCE"; then
+              # Like Renovate: a branch holding nothing but an outdated reference is rebuilt, not rebased.
+              echo "Rebuilding $BRANCH from origin/main."
+              git reset --hard origin/main
+              branch_rebased=true
+            elif ! git merge-base --is-ancestor origin/main HEAD; then
               if git merge-base --is-ancestor HEAD origin/main; then
                 git merge --ff-only origin/main
                 branch_fast_forwarded=true
