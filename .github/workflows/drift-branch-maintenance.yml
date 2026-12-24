@@ -237,7 +237,10 @@ jobs:
           GH_TOKEN="$COMMENT_TOKEN" gh api "/repos/$REPOSITORY/pulls/$PR_NUMBER" \
             --jq '.body // ""' > "$RUNNER_TEMP/pr-body-before-audit.md"
           perl -0pi -e 's/\n\z//' "$RUNNER_TEMP/pr-body-before-audit.md"
-          if [[ "$(node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" task-status "$head_sha" "$RUNNER_TEMP/pr-body-before-audit.md")" == true ]]; then
+          # Ask again if Copilot finished without findings. Findings are checked below.
+          copilot="$(GH_TOKEN="$COMMENT_TOKEN" gh api "/repos/$REPOSITORY/commits/$head_sha/check-runs?check_name=copilot" \
+            --jq '.check_runs | max_by(.id) | .status')" || copilot=unknown
+          if [[ "$(node --experimental-strip-types "$RUNNER_TEMP/drift-pr.ts" task-status "$head_sha" "$RUNNER_TEMP/pr-body-before-audit.md")" == true && "$copilot" != completed ]]; then
             echo "::notice::Copilot audit task already requested for PR #$PR_NUMBER at $head_sha; skipping."
             exit 0
           fi

@@ -445,3 +445,30 @@ test("long notes are collapsed and audit bookkeeping is not listed as a change",
   assert.match(changes, /Accept empty titles/)
   assert.doesNotMatch(changes, /audit findings/)
 })
+
+test("an audit that returned nothing is requested again", async () => {
+  for (const file of ["drift.yml", "drift-branch-maintenance.yml"]) {
+    const content = await readFile(`.github/workflows/${file}`, "utf8")
+
+    const lines = content.split("\n")
+    const start = lines.findIndex((line) => line.includes("# Ask again if Copilot"))
+    const end = lines.findIndex((line, i) => i > start && line.trim() === "fi")
+    const snippet = lines.slice(start, end + 1).join("\n")
+    for (const [requested, copilot, asks] of [
+      [true, "completed", true],
+      [true, "in_progress", false],
+      [true, "null", false],
+      [false, "completed", true],
+      [false, "in_progress", true],
+    ]) {
+      const stubs = `set -euo pipefail
+gh() { echo ${copilot}; }
+node() { echo ${requested}; }
+current_head=h head_sha=h REPOSITORY=r GITHUB_REPOSITORY=r PR_NUMBER=1 RUNNER_TEMP=/tmp COMMENT_TOKEN=t helper=h`
+
+      const run = spawnSync("bash", ["-c", `${stubs}\n${snippet}\necho PROCEEDS`], { encoding: "utf8" })
+      assert.equal(run.stderr, "", file)
+      assert.equal(run.stdout.includes("PROCEEDS"), asks, `${file} ${requested} ${copilot}`)
+    }
+  }
+})
