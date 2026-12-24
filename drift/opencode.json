@@ -1,5 +1,11 @@
 {
   "format": 1,
+  "audit": [
+    "Recommendation: do not merge yet",
+    "The Events relay now accepts empty titles and still covers webhook-only servers and older hosts.",
+    "The report compares a newer upstream commit than the one recorded here, so a human should reconcile the range before marking it reviewed.",
+    "Native OpenCode 2.6.7 checks passed, but Desktop rendering remains unverified because the artifact feed could not be reached."
+  ],
   "sources": {
     "OpenCode development": {
       "repo": "anomalyco/opencode",
