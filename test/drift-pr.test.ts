@@ -55,6 +55,10 @@ test("the status line says what is running or what the reader has to do", () => 
   assert.match(status(copilot, []), /Waiting for checks/)
   assert.match(status(copilot, [{ ...passing, status: "queued" }]), /1 check still running/)
   assert.match(status(copilot, [{ ...passing, conclusion: "action_required" }]), /Your action.*approve the workflows/)
+  // The verdict stays visible while something is still pending.
+  for (const pending of [{ conclusion: "action_required" }, { status: "queued" }]) {
+    assert.match(status(copilot, [{ ...passing, ...pending }]), /recommends merging\*\* · (⚠️|⏳)/)
+  }
   // A rerun replaces the older result, and automation checks do not count as verification.
   assert.match(
     status(copilot, [
