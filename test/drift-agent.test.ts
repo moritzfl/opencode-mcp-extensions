@@ -335,3 +335,19 @@ test("a fix run that pushed nothing is handed over by the reconciler", async (t)
   assert.deepEqual(await reconcile("owner/repo"), [])
   assert.deepEqual(github.writes, [])
 })
+
+test("the audit comment explains the fix commits already on the branch", async (t) => {
+  const github = fakeGitHub(t, { head: "e".repeat(40) })
+  github.commits.push({
+    sha: "e".repeat(40),
+    commit: { message: "Forward upstream error details\n\nError data was dropped, so limits were invisible." },
+  })
+  github.commits[0] = { sha: "f".repeat(40), commit: { message: "chore(drift): update opencode reference" } }
+  const state = { ...evidence, head: "e".repeat(40) }
+  await finishAudit("owner/repo", 7, failing, state, [], context)
+  const body = github.comments[0].body
+  assert.ok(body.indexOf("### Changes in this PR") > body.indexOf("### ⛔ Fix before merging"))
+  assert.match(body, /Forward upstream error details/)
+  assert.match(body, /Error data was dropped/)
+  assert.doesNotMatch(body, /chore\(drift\)/)
+})

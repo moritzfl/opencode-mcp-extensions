@@ -5,7 +5,16 @@ import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { promisify } from "node:util"
-import { ageAuditComment, auditMarker, plainText, scopes, type Scope } from "./drift-pr.ts"
+import {
+  ageAuditComment,
+  auditMarker,
+  commitBullets,
+  plainText,
+  scopes,
+  workCommits,
+  type Commit,
+  type Scope,
+} from "./drift-pr.ts"
 
 const exec = promisify(execFile)
 
@@ -262,7 +271,7 @@ export function renderComment(
   findings: Findings,
   evidence: Evidence,
   results: readonly Result[],
-  context: { repository: string; runUrl: string; model: string; next?: string },
+  context: { repository: string; runUrl: string; model: string; next?: string; commits?: readonly Commit[] },
 ) {
   const failed = results.filter((result) => !result.ok)
   const sourceOf = (name: string) => evidence.sources.find((source) => source.name === name)!
@@ -341,6 +350,8 @@ export function renderComment(
           fixes.map((item, index) => `${index + 1}. ${item.replaceAll("\n", "\n   ")}`).join("\n"),
         ]
       : []),
+    // What the fix agent already changed on this branch, explained where the verdict is read.
+    ...(context.commits?.length ? [`### Changes in this PR\n\n${commitBullets(context.commits)}`] : []),
     ...(shown.length
       ? [fixes.length ? "### Also changed upstream" : "### What changed upstream", table(shown), legend(shown)]
       : []),
@@ -450,11 +461,8 @@ async function requestReview(repository: string, pr: number) {
 }
 
 /** Failed audits since the reference last changed: how often fixing has already been tried. */
-async function failedRounds(repository: string, pr: number, head: string) {
-  const commits = await github<{ sha: string; commit: { message: string } }[]>(
-    `repos/${repository}/pulls/${pr}/commits?per_page=100`,
-  )
-  const start = commits.findLastIndex((item) => referenceCommit.test(item.commit.message.split("\n")[0]))
+async function failedRounds(repository: string, head: string, commits: readonly Commit[]) {
+  const start = commits.findLastIndex((item) => referenceCommit.test(item.message.split("\n")[0]))
   let rounds = 0
   for (const { sha } of commits.slice(Math.max(start, 0))) {
     if (sha !== head && (await statuses(repository, sha)).some((status) => status.state === "failure")) rounds++
@@ -489,15 +497,18 @@ export async function finishAudit(
   const audited = evidence.head
   const current = pull.state === "open" && pull.head.sha === audited
   const blockers = blockersOf(findings, results)
+  const commits = (
+    await github<{ sha: string; commit: { message: string } }[]>(`repos/${repository}/pulls/${pr}/commits?per_page=100`)
+  ).map((item) => ({ sha: item.sha, message: item.commit.message }))
   const outcome = !blockers.length
     ? "ready"
-    : (await failedRounds(repository, pr, audited)) < maxFixRounds
+    : (await failedRounds(repository, audited, commits)) < maxFixRounds
       ? "fixing"
       : "stuck"
   const report = renderComment(findings, evidence, results, {
     repository,
     ...context,
-    ...(current ? { next: nextSteps[outcome] } : {}),
+    ...(current ? { next: nextSteps[outcome], commits: workCommits(commits) } : {}),
   })
   const url = await postComment(repository, pr, ageAuditComment(report, pull.head.sha))
   const summary = blockers.length

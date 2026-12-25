@@ -419,6 +419,18 @@ function fileKind(file: string, reference: string) {
   return "Code and configuration"
 }
 
+const bookkeepingCommit = /^chore\(drift\): update \w+ reference$|^.*\brecord\b.*\baudit (?:findings|notes?)\b/i
+
+/** Commits a reviewer should read about: everything except reference bookkeeping. */
+export function workCommits(commits: readonly Commit[]) {
+  return commits.filter((commit) => !bookkeepingCommit.test(commit.message.split("\n")[0]))
+}
+
+/** Each work commit as a bullet with its plain-language explanation. */
+export function commitBullets(commits: readonly Commit[]) {
+  return limited(workCommits(commits).map(commitBullet), 10).join("\n")
+}
+
 function commitBullet(commit: Commit) {
   const [subject = "", ...rest] = commit.message.trim().split(/\r?\n/)
   const explanation = rest.filter((line) => !/^[A-Za-z-]+-by:/i.test(line)).join(" ")
@@ -428,8 +440,7 @@ function commitBullet(commit: Commit) {
 export function renderClassification(scope: Scope, files: readonly string[], commits: readonly Commit[] = []) {
   const { reference } = scopes[scope]
   const unique = [...new Set(files)]
-  const bookkeeping = /^chore\(drift\): update \w+ reference$|^.*\brecord\b.*\baudit (?:findings|notes?)\b/i
-  const work = commits.filter((commit) => !bookkeeping.test(commit.message.split("\n")[0]))
+  const work = workCommits(commits)
   const kinds = ["Code and configuration", "Tests", "Documentation", "Automation and tooling", "Tracking record"]
   const groups = kinds.flatMap((kind) => {
     const matches = unique.filter((file) => fileKind(file, reference) === kind)
