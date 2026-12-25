@@ -1,16 +1,10 @@
 {
   "format": 1,
-  "audit": [
-    "Recommendation: merge",
-    "Relay polling now honors the upstream three-second minimum, while cursor-safe batches and downstream push delivery remain unchanged.",
-    "Optional event titles, including empty and absent values, are covered; remaining upstream changes are host-side schema/automation logic or a reverted Rune pin.",
-    "Unverified: Desktop rendering was not run; the feed lists checksummed v2.6.7 AppImages, but no local AppImage or native `opencode` CLI is present."
-  ],
   "sources": {
     "OpenCode development": {
       "repo": "anomalyco/opencode",
       "ref": "dev",
-      "commit": "07c65373387cd49fcc98ae19e943a03c277510d5",
+      "commit": "16cf4bee32b7d609fbd7e6116464d10e2fff60dc",
       "facts": {
         "MCP dependency: @modelcontextprotocol/client": "2.4.0",
         "MCP dependency: @modelcontextprotocol/core": "2.4.0",
@@ -49,7 +43,7 @@
         "source reference: urn:ietf:params:oauth:grant-type:jwt-bearer": "packages/ai-rs/crates/opencode-ai/src/auth/google_adc.rs"
       },
       "files": {
-        "packages/core/src/flag/resolve.ts": "db9c1fa5573c06f2d09faade4995fce63d867c6f",
+        "packages/core/src/flag/resolve.ts": "c739491b61b818e078b6107f445cc1b08f34ebbf",
         "packages/core/src/mcp/client.ts": "e0fd7d689a3cedd89452d7f736853c81d9b8c0f5",
         "packages/core/src/mcp/connection.ts": "4888bf1b6670816a6685d59d7edd6873311e336b",
         "packages/core/src/mcp/errors.ts": "e093e37d0037ccd81230cc8d1ba638fb0b0f8c4c",
