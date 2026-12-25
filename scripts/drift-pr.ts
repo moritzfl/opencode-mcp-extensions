@@ -583,14 +583,14 @@ const howItWorks =
   "Automated drift CI compares upstream with the last recorded versions and opens this PR when tracked parts change. " +
   "Copilot audits it and may add code or tests to this branch, but nothing merges automatically. " +
   "If the changes reach main another way, a reference-only PR closes itself. " +
-  "[Read more about drift automation](../blob/main/README.md#one-time-copilot-setup)."
+  "[Read more about drift automation](../blob/main/.github/AUTOMATION.md#one-time-copilot-setup)."
 
 const howAgentsWork =
   "Merging marks the listed upstream versions as reviewed. " +
   "Automated drift CI compares upstream with the last recorded versions and opens this PR when tracked parts change. " +
   "An agent audits every new commit. If something needs work, a second agent fixes it on this branch and the result is audited again, at most twice. " +
   "You are asked for a review when the PR is ready, or when the agents cannot resolve it. Nothing merges automatically. " +
-  "[Read more about drift automation](../blob/main/README.md#drift-automation)."
+  "[Read more about drift automation](../blob/main/.github/AUTOMATION.md#drift-automation)."
 
 const maxBodyLength = 62_000
 
