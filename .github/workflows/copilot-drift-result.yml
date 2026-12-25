@@ -75,7 +75,8 @@ jobs:
   publish:
     needs: reauthor
     if: >-
-      !cancelled() && (github.event_name != 'check_run' || github.event.check_run.action == 'completed')
+      vars.DRIFT_AGENT == 'copilot' && !cancelled() && (github.event_name != 'check_run' ||
+      github.event.check_run.action == 'completed')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -90,6 +91,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPOSITORY: ${{ github.repository }}
           EVENT_NAME: ${{ github.event_name }}
+          DRIFT_AGENT: copilot
         run: |
           set -euo pipefail
 
@@ -229,19 +231,19 @@ jobs:
             comments_file="$RUNNER_TEMP/copilot-drift-comments-$pr_number.json"
             gh api --paginate --slurp "/repos/$REPOSITORY/issues/$pr_number/comments?per_page=100" \
               > "$comments_file"
-            # A manual pilot audit of an earlier head must not read as current.
-            pilot_comment=$(jq -c \
+            # A manual audit of an earlier head must not read as current.
+            audit_comment=$(jq -c \
               '[.[][] | select(.user.login == "github-actions[bot]")
-                | select((.body // "") | startswith("<!-- drift-audit-pilot -->"))] | last // empty' \
+                | select((.body // "") | startswith("<!-- drift-audit -->"))] | last // empty' \
               "$comments_file")
-            if [[ -n "$pilot_comment" ]]; then
-              pilot_file="$RUNNER_TEMP/copilot-drift-pilot-$pr_number.md"
-              jq -j '.body' <<< "$pilot_comment" > "$pilot_file"
-              node --experimental-strip-types scripts/drift-pr.ts age-pilot "$head_sha" "$pilot_file"
-              if ! jq -e --rawfile body "$pilot_file" '.body == $body' <<< "$pilot_comment" > /dev/null; then
-                jq -n --rawfile body "$pilot_file" '{body: $body}' > "$pilot_file.json"
-                gh api --method PATCH "/repos/$REPOSITORY/issues/comments/$(jq -r .id <<< "$pilot_comment")" \
-                  --input "$pilot_file.json" > /dev/null
+            if [[ -n "$audit_comment" ]]; then
+              audit_file="$RUNNER_TEMP/copilot-drift-audit-$pr_number.md"
+              jq -j '.body' <<< "$audit_comment" > "$audit_file"
+              node --experimental-strip-types scripts/drift-pr.ts age-audit "$head_sha" "$audit_file"
+              if ! jq -e --rawfile body "$audit_file" '.body == $body' <<< "$audit_comment" > /dev/null; then
+                jq -n --rawfile body "$audit_file" '{body: $body}' > "$audit_file.json"
+                gh api --method PATCH "/repos/$REPOSITORY/issues/comments/$(jq -r .id <<< "$audit_comment")" \
+                  --input "$audit_file.json" > /dev/null
               fi
             fi
             # Keep one current result comment. The prefix also matches older per-check markers.

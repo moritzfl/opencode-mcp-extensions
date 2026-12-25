@@ -70,6 +70,7 @@ jobs:
           REFERENCE: ${{ matrix.reference }}
           CHECK: ${{ matrix.command }}
           SCOPE: ${{ matrix.scope }}
+          DRIFT_AGENT: ${{ vars.DRIFT_AGENT }}
         run: |
           set -euo pipefail
           gh api /rate_limit >/dev/null
@@ -200,7 +201,7 @@ jobs:
       - name: Request Copilot audit task
         # A push to main never repeats an audit. It audits only a rebuilt branch, which has a new baseline.
         if: >-
-          (github.event_name != 'push' || steps.maintain.outputs.rebuilt == 'true') &&
+          vars.DRIFT_AGENT == 'copilot' && (github.event_name != 'push' || steps.maintain.outputs.rebuilt == 'true') &&
           steps.maintain.outputs.audit_ready == 'true'
         shell: bash
         env:

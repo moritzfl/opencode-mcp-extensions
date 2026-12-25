@@ -131,6 +131,7 @@ jobs:
           BRANCH: ${{ matrix.branch }}
           SCOPE: ${{ matrix.scope }}
           TITLE: ${{ matrix.title }}
+          DRIFT_AGENT: ${{ vars.DRIFT_AGENT }}
         run: |
           set -euo pipefail
           gh api /rate_limit >/dev/null
@@ -254,8 +255,11 @@ jobs:
             gh api --method PATCH "/repos/$REPOSITORY/pulls/$pr_number" --input "$RUNNER_TEMP/pr-body.json" > /dev/null
             echo "Updated PR #$pr_number for $BRANCH."
           else
-            jq -n --arg title "$TITLE" --arg head "$BRANCH" --rawfile body "$RUNNER_TEMP/pr-body.md" \
-              '{title: $title, head: $head, base: "main", body: $body}' > "$RUNNER_TEMP/pr-create.json"
+            # A draft cannot be merged before its audit passed. Copilot mode marks nothing ready, so no draft there.
+            draft=true
+            [ "${DRIFT_AGENT:-}" != copilot ] || draft=false
+            jq -n --arg title "$TITLE" --arg head "$BRANCH" --rawfile body "$RUNNER_TEMP/pr-body.md" --argjson draft "$draft" \
+              '{title: $title, head: $head, base: "main", body: $body, draft: $draft}' > "$RUNNER_TEMP/pr-create.json"
             gh api --method POST "/repos/$REPOSITORY/pulls" --input "$RUNNER_TEMP/pr-create.json" > /dev/null
             echo "created=true" >> "$GITHUB_OUTPUT"
             pr_number=$(gh pr list --repo "$REPOSITORY" --state open --head "$BRANCH" --json number --jq '.[0].number // empty')
@@ -284,7 +288,7 @@ jobs:
           fi
           echo "::notice::Dispatched CI for $BRANCH after PR creation or reference update."
       - name: Request automatic Copilot Agent Task
-        if: ${{ steps.publish.outputs.pr_number != '' }}
+        if: ${{ vars.DRIFT_AGENT == 'copilot' && steps.publish.outputs.pr_number != '' }}
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

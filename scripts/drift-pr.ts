@@ -345,6 +345,16 @@ function verdictHeadMarker(headSha: string) {
   return `<!-- DRIFT-VERDICT-HEAD:${fullHeadSha(headSha)} -->`
 }
 
+/** Copilot's cloud agent audits only when the repository variable DRIFT_AGENT asks for it. */
+const copilotAudits = () => process.env.DRIFT_AGENT === "copilot"
+
+// Stays true at every stage, so nothing has to rewrite the description after an audit.
+const agentNotice = [
+  "> [!IMPORTANT]",
+  "> 🤖 Automated PR. This description only lists what changed. **The review is the audit comment below.**",
+  "> It stays a draft until an audit passes, so merge only once it is ready and the `drift-audit` check is green.",
+].join("\n")
+
 export function renderReviewVerdict(
   scope: Scope,
   files: readonly string[],
@@ -353,7 +363,8 @@ export function renderReviewVerdict(
   checks: readonly Check[] = [],
   findings: readonly string[] = [],
 ) {
-  return `${verdictBeginMarker}\n${headSha ? `${verdictHeadMarker(headSha)}\n` : ""}\n${renderStatus(scope, files, findings, copilot, checks)}\n\n${verdictEndMarker}`
+  const status = copilotAudits() ? renderStatus(scope, files, findings, copilot, checks) : agentNotice
+  return `${verdictBeginMarker}\n${headSha ? `${verdictHeadMarker(headSha)}\n` : ""}\n${status}\n\n${verdictEndMarker}`
 }
 
 function markedBlock(body: string, begin: string, end: string, label: string) {
@@ -380,13 +391,13 @@ export function preserveReviewVerdict(body: string, previousBody: string, headSh
   return previous.includes(verdictHeadMarker(headSha)) ? replaceReviewVerdict(body, previous) : body
 }
 
-export const pilotMarker = "<!-- drift-audit-pilot -->"
+export const auditMarker = "<!-- drift-audit -->"
 
-/** The pilot comment describes one commit. Collapse it once the branch has moved on. */
-export function agePilotComment(body: string, headSha: string) {
+/** The audit comment describes one commit. Collapse it once the branch has moved on. */
+export function ageAuditComment(body: string, headSha: string) {
   const [, head, audited, report] =
-    /^(<!-- drift-audit-pilot -->\r?\n<!-- audited:([a-f0-9]{40}) -->)\r?\n\r?\n([\s\S]*)$/.exec(body) ?? []
-  const summary = "⚠️ Outdated pilot audit"
+    /^(<!-- drift-audit -->\r?\n<!-- audited:([a-f0-9]{40}) -->)\r?\n\r?\n([\s\S]*)$/.exec(body) ?? []
+  const summary = "⚠️ Outdated audit"
   if (!audited || audited === headSha || report.startsWith(`<details>\n<summary>${summary}`)) return body
   return `${head}\n\n${details(`${summary} of ${audited.slice(0, 7)}: the branch has changed since`, report.trimEnd())}`
 }
@@ -563,6 +574,13 @@ const howItWorks =
   "If the changes reach main another way, a reference-only PR closes itself. " +
   "[Read more about drift automation](../blob/main/README.md#one-time-copilot-setup)."
 
+const howAgentsWork =
+  "Merging marks the listed upstream versions as reviewed. " +
+  "Automated drift CI compares upstream with the last recorded versions and opens this PR when tracked parts change. " +
+  "An agent audits every new commit. If something needs work, a second agent fixes it on this branch and the result is audited again, at most twice. " +
+  "You are asked for a review when the PR is ready, or when the agents cannot resolve it. Nothing merges automatically. " +
+  "[Read more about drift automation](../blob/main/README.md#drift-automation)."
+
 const maxBodyLength = 62_000
 
 export function renderBody(
@@ -585,7 +603,7 @@ export function renderBody(
     ...(sources.length && quiet.length ? [`**No tracked changes:** ${quiet.join(", ")}`] : []),
     renderClassification(scope, files, commits),
     "## More detail",
-    details("How this PR works", howItWorks),
+    details("How this PR works", copilotAudits() ? howItWorks : howAgentsWork),
     details("Raw drift report", codeBlock(boundedText(split.report, 12_000))),
   ]
   const body = sections.join("\n\n")
@@ -786,9 +804,9 @@ async function main(args: string[]) {
     await writeFile(bodyFile, preserveReviewVerdict(preserveTaskMarker(body, previousBody), previousBody, headSha))
     return
   }
-  if (command === "age-pilot" && rest.length === 2) {
+  if (command === "age-audit" && rest.length === 2) {
     const [headSha, commentFile] = rest
-    await writeFile(commentFile, agePilotComment(await readFile(commentFile, "utf8"), fullHeadSha(headSha)))
+    await writeFile(commentFile, ageAuditComment(await readFile(commentFile, "utf8"), fullHeadSha(headSha)))
     return
   }
   if (command === "task-payload" && rest.length === 4) {
@@ -827,7 +845,7 @@ async function main(args: string[]) {
       "       node --experimental-strip-types scripts/drift-pr.ts task-status <head-sha> <body>\n" +
       "       node --experimental-strip-types scripts/drift-pr.ts task-marker <head-sha> <body>\n" +
       "       node --experimental-strip-types scripts/drift-pr.ts preserve <body> <previous-body> <head-sha>\n" +
-      "       node --experimental-strip-types scripts/drift-pr.ts age-pilot <head-sha> <comment>\n" +
+      "       node --experimental-strip-types scripts/drift-pr.ts age-audit <head-sha> <comment>\n" +
       "       node --experimental-strip-types scripts/drift-pr.ts task-payload <owner/repo> <pr-number> <head-ref> <output>\n" +
       "       node --experimental-strip-types scripts/drift-pr.ts task-comment-payload <owner/repo> <pr-number> <head-ref> <output>\n" +
       "       node --experimental-strip-types scripts/drift-pr.ts rebase-task-status <head-sha> <body>\n" +

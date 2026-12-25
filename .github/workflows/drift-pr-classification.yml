@@ -33,6 +33,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          DRIFT_AGENT: ${{ vars.DRIFT_AGENT }}
         run: |
           set -euo pipefail
           case "$HEAD_REF" in

@@ -42,6 +42,9 @@ const copilot = {
   details_url: "https://github.com/owner/repo/actions/runs/9",
 }
 const passing = { id: 1, name: "Verify npm package", status: "completed", conclusion: "success" }
+// These cover the description and comments of the Copilot cloud agent mode.
+process.env.DRIFT_AGENT = "copilot"
+
 const findings = ["Recommendation: merge", "No code change is needed."]
 
 test("the status line says what is running or what the reader has to do", () => {

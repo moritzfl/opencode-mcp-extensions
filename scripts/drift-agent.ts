@@ -1,11 +1,11 @@
-/** Evidence, validation and rendering for the Agentic Workflows drift audit pilot. */
+/** Evidence, validation, rendering and follow-up of the agentic drift audit and fix workflows. */
 import { execFile, spawnSync } from "node:child_process"
 import { writeFileSync } from "node:fs"
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { promisify } from "node:util"
-import { agePilotComment, pilotMarker, plainText, scopes, type Scope } from "./drift-pr.ts"
+import { ageAuditComment, auditMarker, plainText, scopes, type Scope } from "./drift-pr.ts"
 
 const exec = promisify(execFile)
 
@@ -262,7 +262,7 @@ export function renderComment(
   findings: Findings,
   evidence: Evidence,
   results: readonly Result[],
-  context: { repository: string; runUrl: string; model: string },
+  context: { repository: string; runUrl: string; model: string; next?: string },
 ) {
   const failed = results.filter((result) => !result.ok)
   const sourceOf = (name: string) => evidence.sources.find((source) => source.name === name)!
@@ -329,8 +329,9 @@ export function renderComment(
     ].join("\n\n")
   })
   return [
-    `${pilotMarker}\n<!-- audited:${evidence.head} -->`,
-    fixes.length ? "## ⛔ Pilot audit: do not merge yet" : "## ✅ Pilot audit: safe to merge",
+    `${auditMarker}\n<!-- audited:${evidence.head} -->`,
+    fixes.length ? "## ⛔ Drift audit: do not merge yet" : "## ✅ Drift audit: safe to merge",
+    ...(context.next ? [context.next] : []),
     failed.length && findings.verdict === "merge"
       ? "A check failed, so this cannot be merged whatever the upstream changes mean."
       : plainText(findings.summary, 240),
@@ -349,37 +350,218 @@ export function renderComment(
       ? [`**Not checked:**\n${bullets(findings.unverified.map((note) => plainText(note, 240)))}`]
       : []),
     details("Upstream range and watched files", sources.join("\n\n")),
-    `<sub>Pilot audit of ${evidence.head.slice(0, 7)} by ${plainText(context.model)} · [run log](${context.runUrl}) · not part of the drift automation</sub>`,
+    `<sub>🤖 Automated audit of ${evidence.head.slice(0, 7)} by ${plainText(context.model)} · [run log](${context.runUrl})</sub>`,
   ].join("\n\n")
 }
 
-/** Create the pilot's comment on the PR, or update it, so reruns do not pile up. */
-export async function postComment(repository: string, pr: number, report: string) {
-  const call = async (path: string, method = "GET", payload?: object) => {
-    const response = await fetch(`https://api.github.com/repos/${repository}/${path}`, {
-      method,
-      headers: { Accept: "application/vnd.github+json", Authorization: `Bearer ${process.env.GH_TOKEN}` },
-      ...(payload ? { body: JSON.stringify(payload) } : {}),
-      signal: AbortSignal.timeout(60_000),
-    })
-    if (!response.ok) throw new Error(`${method} ${path}: HTTP ${response.status}.`)
-    return response.json()
-  }
-  // The branch may have moved while the audit ran.
-  const { head } = (await call(`pulls/${pr}`)) as { head: { sha: string } }
-  const body = agePilotComment(report, head.sha)
-  const comments = (await call(`issues/${pr}/comments?per_page=100`)) as {
-    id: number
-    body?: string
-    user?: { login: string }
-  }[]
-  const previous = comments.find(
-    (comment) => comment.user?.login === "github-actions[bot]" && comment.body?.startsWith(pilotMarker),
+export const statusContext = "drift-audit"
+// Audit, fix, re-audit, fix, re-audit; after that a human decides.
+export const maxFixRounds = 2
+const staleMinutes = 60
+const maxAttempts = 3
+const referenceCommit = /^chore\(drift\): update \w+ reference$/
+const fixWorkflow = "drift-fix.lock.yml"
+const auditWorkflow = "drift-audit.lock.yml"
+
+export const nextSteps = {
+  ready: "**Your turn:** review and merge.",
+  fixing:
+    "**Nothing to do yet:** a fix agent is working on this. The result is audited again and this comment is replaced.",
+  stuck: "**Your turn:** the agents could not resolve this. Fix it on this branch, or close the PR.",
+} as const
+
+type Pull = {
+  number: number
+  node_id: string
+  state: string
+  draft: boolean
+  head: { sha: string; ref: string; repo: { full_name: string } | null }
+}
+type Status = { context: string; state: string; created_at: string }
+
+/** GitHub REST and GraphQL. `bot` uses the bot account's token, which drafts and follow-up runs need. */
+async function github<T = unknown>(path: string, method = "GET", payload?: object, bot = false): Promise<T> {
+  const token = (bot && process.env.BOT_TOKEN) || process.env.GH_TOKEN
+  const response = await fetch(`https://api.github.com/${path}`, {
+    method,
+    headers: { Accept: "application/vnd.github+json", Authorization: `Bearer ${token}` },
+    ...(payload ? { body: JSON.stringify(payload) } : {}),
+    signal: AbortSignal.timeout(60_000),
+  })
+  if (!response.ok) throw new Error(`${method} ${path}: HTTP ${response.status}.`)
+  return (response.status === 204 ? undefined : await response.json()) as T
+}
+
+async function auditComment(repository: string, pr: number) {
+  const comments = await github<{ id: number; body?: string; user?: { login: string } }[]>(
+    `repos/${repository}/issues/${pr}/comments?per_page=100`,
   )
+  return comments.find((item) => item.user?.login === "github-actions[bot]" && item.body?.startsWith(auditMarker))
+}
+
+/** Create the audit comment, or update it, so reruns do not pile up. */
+export async function postComment(repository: string, pr: number, body: string) {
+  const previous = await auditComment(repository, pr)
   const saved = previous
-    ? await call(`issues/comments/${previous.id}`, "PATCH", { body })
-    : await call(`issues/${pr}/comments`, "POST", { body })
-  return (saved as { html_url: string }).html_url
+    ? await github<{ html_url: string }>(`repos/${repository}/issues/comments/${previous.id}`, "PATCH", { body })
+    : await github<{ html_url: string }>(`repos/${repository}/issues/${pr}/comments`, "POST", { body })
+  return saved.html_url
+}
+
+async function setStatus(repository: string, sha: string, state: string, description: string) {
+  const runUrl =
+    process.env.GITHUB_RUN_ID &&
+    `${process.env.GITHUB_SERVER_URL}/${repository}/actions/runs/${process.env.GITHUB_RUN_ID}`
+  await github(`repos/${repository}/statuses/${sha}`, "POST", {
+    context: statusContext,
+    state,
+    description,
+    ...(runUrl ? { target_url: runUrl } : {}),
+  })
+}
+
+const statuses = async (repository: string, sha: string) =>
+  (await github<Status[]>(`repos/${repository}/commits/${sha}/statuses?per_page=100`)).filter(
+    (status) => status.context === statusContext,
+  )
+
+/** A draft cannot be merged, so a PR stays one until its audit passes. */
+async function setDraft(pull: Pull, draft: boolean) {
+  if (pull.draft === draft) return
+  const mutation = draft ? "convertPullRequestToDraft" : "markPullRequestReadyForReview"
+  const result = await github<{ errors?: { message: string }[] }>(
+    "graphql",
+    "POST",
+    {
+      query: `mutation($id: ID!) { ${mutation}(input: { pullRequestId: $id }) { clientMutationId } }`,
+      variables: { id: pull.node_id },
+    },
+    true,
+  )
+  if (result.errors?.length) throw new Error(`${mutation}: ${result.errors[0].message}`)
+}
+
+/** The review request is what notifies the maintainer. */
+async function requestReview(repository: string, pr: number) {
+  const reviewers = [repository.split("/")[0]]
+  await github(`repos/${repository}/pulls/${pr}/requested_reviewers`, "POST", { reviewers }, true).catch((error) =>
+    console.log(`Could not request a review: ${(error as Error).message}`),
+  )
+}
+
+/** Failed audits since the reference last changed: how often fixing has already been tried. */
+async function failedRounds(repository: string, pr: number, head: string) {
+  const commits = await github<{ sha: string; commit: { message: string } }[]>(
+    `repos/${repository}/pulls/${pr}/commits?per_page=100`,
+  )
+  const start = commits.findLastIndex((item) => referenceCommit.test(item.commit.message.split("\n")[0]))
+  let rounds = 0
+  for (const { sha } of commits.slice(Math.max(start, 0))) {
+    if (sha !== head && (await statuses(repository, sha)).some((status) => status.state === "failure")) rounds++
+  }
+  return rounds
+}
+
+/** What the fix agent is asked to resolve. */
+export function blockersOf(findings: Findings, results: readonly Result[]) {
+  return [
+    ...results
+      .filter((result) => !result.ok)
+      .map((result) => ({ title: `${result.name} failed`, fix: "Make this check pass." })),
+    ...findings.changes
+      .filter((change) => change.impact === "action")
+      .map(({ title, meaning, fix, why, local, source, commits, files }) => ({
+        ...{ title, meaning, fix, why, local, source, commits, files },
+      })),
+  ]
+}
+
+/** Publish an audit and take the next step: hand over, fix, or give up. */
+export async function finishAudit(
+  repository: string,
+  pr: number,
+  findings: Findings,
+  evidence: Evidence,
+  results: readonly Result[],
+  context: { runUrl: string; model: string },
+) {
+  const pull = await github<Pull>(`repos/${repository}/pulls/${pr}`)
+  const audited = evidence.head
+  const current = pull.state === "open" && pull.head.sha === audited
+  const blockers = blockersOf(findings, results)
+  const outcome = !blockers.length
+    ? "ready"
+    : (await failedRounds(repository, pr, audited)) < maxFixRounds
+      ? "fixing"
+      : "stuck"
+  const report = renderComment(findings, evidence, results, {
+    repository,
+    ...context,
+    ...(current ? { next: nextSteps[outcome] } : {}),
+  })
+  const url = await postComment(repository, pr, ageAuditComment(report, pull.head.sha))
+  const summary = blockers.length
+    ? `${blockers.length} thing${blockers.length === 1 ? "" : "s"} to fix`
+    : "Safe to merge"
+  await setStatus(repository, audited, blockers.length ? "failure" : "success", summary)
+  if (!current) return { url, outcome: "outdated" as const }
+  await setDraft(pull, outcome !== "ready")
+  if (outcome === "fixing") {
+    await github(`repos/${repository}/actions/workflows/${fixWorkflow}/dispatches`, "POST", {
+      ref: process.env.DEFAULT_BRANCH || "main",
+      inputs: { pull_request: String(pr), head: audited, blockers: JSON.stringify(blockers).slice(0, 60_000) },
+    })
+  } else await requestReview(repository, pr)
+  return { url, outcome }
+}
+
+/** After the fix agent: a new commit gets audited by itself; without one, hand over to the maintainer. */
+export async function finishFix(repository: string, pr: number, head: string) {
+  const pull = await github<Pull>(`repos/${repository}/pulls/${pr}`)
+  if (pull.state !== "open" || pull.head.sha !== head) return "pushed"
+  const comment = await auditComment(repository, pr)
+  if (comment?.body) {
+    const body = comment.body.replace(nextSteps.fixing, nextSteps.stuck)
+    await github(`repos/${repository}/issues/comments/${comment.id}`, "PATCH", { body })
+  }
+  await setStatus(repository, head, "failure", "The fix agent made no change")
+  await requestReview(repository, pr)
+  return "stuck"
+}
+
+/**
+ * Start an audit for every drift PR head that has none. This one rule covers new PRs, new upstream versions,
+ * rebases, fix commits, manual pushes and audit runs that died.
+ */
+export async function reconcile(repository: string, now = Date.now()) {
+  const branches: string[] = Object.values(scopes).map((scope) => scope.branch)
+  const pulls = await github<Pull[]>(`repos/${repository}/pulls?state=open&base=main&per_page=100`)
+  const started: number[] = []
+  for (const pull of pulls) {
+    if (pull.head.repo?.full_name !== repository || !branches.includes(pull.head.ref)) continue
+    const own = await statuses(repository, pull.head.sha)
+    const [latest] = own
+    const minutes = latest ? (now - Date.parse(latest.created_at)) / 60_000 : 0
+    if (latest && (latest.state !== "pending" || minutes < staleMinutes)) continue
+    if (own.filter((status) => status.state === "pending").length >= maxAttempts) {
+      await setStatus(repository, pull.head.sha, "error", "The audit keeps failing; see the runs")
+      await requestReview(repository, pull.number)
+      continue
+    }
+    const comment = await auditComment(repository, pull.number)
+    const aged = comment?.body && ageAuditComment(comment.body, pull.head.sha)
+    if (comment && aged !== comment.body) {
+      await github(`repos/${repository}/issues/comments/${comment.id}`, "PATCH", { body: aged })
+    }
+    await setDraft(pull, true)
+    await setStatus(repository, pull.head.sha, "pending", "Audit running")
+    await github(`repos/${repository}/actions/workflows/${auditWorkflow}/dispatches`, "POST", {
+      ref: process.env.DEFAULT_BRANCH || "main",
+      inputs: { pull_request: String(pull.number) },
+    })
+    started.push(pull.number)
+  }
+  return started
 }
 
 const json = async <T>(file: string) => JSON.parse(await readFile(file, "utf8")) as T
@@ -431,20 +613,30 @@ async function main([command, ...rest]: string[]) {
     const problems = findingProblems(findings, evidence)
     if (problems.length) throw new Error(`The findings are not publishable:\n${problems.join("\n")}`)
     const repository = need("GITHUB_REPOSITORY")
-    const body = renderComment(findings, evidence, results, {
-      repository,
+    const context = {
       runUrl: `${need("GITHUB_SERVER_URL")}/${repository}/actions/runs/${need("GITHUB_RUN_ID")}`,
-      model: need("PILOT_MODEL"),
-    })
-    await writeFile(outputFile, body + "\n")
-    console.log(body)
-    if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, body + "\n")
+      model: need("AUDIT_MODEL"),
+    }
+    const report = renderComment(findings, evidence, results, { repository, ...context })
+    await writeFile(outputFile, report + "\n")
+    console.log(report)
+    if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, report + "\n")
     const pr = Number(process.env.PR_NUMBER)
-    if (pr && process.env.DRY_RUN !== "true") console.log(await postComment(repository, pr, body))
+    if (!pr || process.env.DRY_RUN === "true") return
+    console.log(await finishAudit(repository, pr, findings, evidence, results, context))
+    return
+  }
+  if (command === "reconcile" && !rest.length) {
+    const started = await reconcile(need("GITHUB_REPOSITORY"))
+    console.log(started.length ? `Started audits for #${started.join(", #")}.` : "Nothing to audit.")
+    return
+  }
+  if (command === "fix-result" && rest.length === 2) {
+    console.log(await finishFix(need("GITHUB_REPOSITORY"), Number(rest[0]), rest[1]))
     return
   }
   throw new Error(
-    "Usage: drift-pilot.ts prepare <scope> <base-reference> <head-sha> <out> | checks <scope> <out> | check <findings> <evidence> | publish <evidence-dir> <output>",
+    "Usage: drift-agent.ts prepare <scope> <base-reference> <head-sha> <out> | checks <scope> <out> | check <findings> <evidence> | publish <evidence-dir> <output> | reconcile | fix-result <pr> <head-sha>",
   )
 }
 

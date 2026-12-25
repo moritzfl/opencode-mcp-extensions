@@ -409,14 +409,31 @@ events and skips duplicate manual dispatch. With only `GITHUB_TOKEN`, the workfl
 can suppress bot-authored events. Later reviewer pushes trigger normal PR workflows. The initial body is already
 classified.
 
+### Drift automation
+
+You are asked for a review when a drift PR is ready to merge, or when the agents cannot resolve it. Nothing merges by
+itself.
+
+1. A drift PR is a draft until an audit passes. [Drift agent](.github/workflows/drift-agent.yml) starts an audit for
+   every new head, so it also covers rebases, manual pushes and audit runs that died.
+2. The [audit](.github/workflows/drift-audit.md) runs the checks itself, gives the agent the full upstream source and no
+   write access, and reports in one comment plus the `drift-audit` commit status.
+3. A clean audit marks the PR ready and requests your review. With blockers, a
+   [fix agent](.github/workflows/drift-fix.md) commits to the same branch, limited to `src/`, `test/`, `docs/` and
+   `README.md`, and the result is audited again. After two rounds, or when the fix agent changes nothing, you are asked.
+
+Both agents are [GitHub Agentic Workflows](https://github.github.com/gh-aw/) running Claude Sonnet 5.6 with high
+reasoning. Recompile with `gh aw compile`. They need two secrets: `COPILOT_GITHUB_TOKEN`, a fine-grained token with only
+the **Copilot Requests** permission, and `COPILOT_BOT_TOKEN`, which pushes fixes and marks PRs ready. Running the audit
+by hand with `replay` checks a past `<base>..<head>` range without publishing.
+
+Set the repository variable `DRIFT_AGENT` to `copilot` to go back to Copilot cloud agent audits, described below.
+Copilot resolves rebase conflicts in both modes.
+
+### Copilot cloud agent mode
+
 The PR description answers why Copilot does or does not recommend merging, one reason per upstream change. Copilot
 checks its note with `check-findings` before committing.
-
-A pilot with [GitHub Agentic Workflows](.github/workflows/drift-audit-pilot.md) can be run by hand for a drift PR to
-compare audits. It runs the checks itself, gives the agent the full upstream source and no write access, and posts one
-comment that reruns update and that is collapsed as outdated once the branch moves on. The `replay` input audits a past
-`<base>..<head>` range without commenting. It needs a `COPILOT_GITHUB_TOKEN` secret, a fine-grained token with only the
-**Copilot Requests** permission.
 
 While Copilot is working on a drift branch, publication and maintenance leave it alone until their next run.
 

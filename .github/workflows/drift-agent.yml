@@ -1,0 +1,50 @@
+name: Drift agent
+
+# Starts an audit for every drift PR head that has none. It runs trusted code from the default branch and never
+# checks out the PR.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+    branches: [main]
+  workflow_run:
+    workflows: ["MCP upstream drift", "Maintain drift PR branches"]
+    types: [completed]
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: drift-agent
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    name: Start missing audits
+    if: >-
+      vars.DRIFT_AGENT != 'copilot' && (github.event_name != 'pull_request_target' ||
+      startsWith(github.event.pull_request.head.ref, 'drift/'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+      issues: write
+      pull-requests: write
+      statuses: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24"
+      - name: Start missing audits
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BOT_TOKEN: ${{ secrets.COPILOT_BOT_TOKEN }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: node --experimental-strip-types scripts/drift-agent.ts reconcile
