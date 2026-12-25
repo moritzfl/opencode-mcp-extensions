@@ -182,6 +182,7 @@ function fakeGitHub(t: import("node:test").TestContext, options: { draft?: boole
     head: { sha: head, ref: "drift/opencode-source", repo: { full_name: "owner/repo" } },
   }
   const state = {
+    fixRuns: [] as string[],
     commits: [{ sha: head, commit: { message: "chore(drift): update opencode reference" } }],
     statuses: {} as Record<string, { context: string; state: string; created_at: string; description?: string }[]>,
     comments: [] as { id: number; body: string; user: { login: string } }[],
@@ -195,6 +196,8 @@ function fakeGitHub(t: import("node:test").TestContext, options: { draft?: boole
       if (path === "pulls") return Response.json([pull])
       if (path === "pulls/7") return Response.json(pull)
       if (path === "pulls/7/commits") return Response.json(state.commits)
+      if (path.startsWith("actions/workflows/"))
+        return Response.json({ workflow_runs: state.fixRuns.map((updated_at) => ({ updated_at })) })
       if (path === "issues/7/comments") return Response.json(state.comments)
       return Response.json(state.statuses[path.split("/")[1]] ?? [])
     }
@@ -313,4 +316,22 @@ test("the description of an agent-audited PR never claims a verdict", () => {
   assert.match(body, /The review is the audit comment below/)
   assert.match(body, /at most twice/)
   assert.doesNotMatch(body, /Copilot/)
+})
+
+test("a fix run that pushed nothing is handed over by the reconciler", async (t) => {
+  const github = fakeGitHub(t, { draft: false })
+  assert.equal((await audit(failing)).outcome, "fixing")
+  // No fix run yet: the reconciler leaves it alone.
+  github.writes.length = 0
+  assert.deepEqual(await reconcile("owner/repo"), [])
+  assert.deepEqual(github.writes, [])
+  // The fix finished after the failure and the head never moved.
+  github.fixRuns = [new Date(Date.now() + 60_000).toISOString()]
+  assert.deepEqual(await reconcile("owner/repo"), [])
+  assert.deepEqual(github.writes, ["status failure", "review owner"])
+  assert.ok(github.comments[0].body.includes(nextSteps.stuck))
+  // Once handed over, it stays handed over.
+  github.writes.length = 0
+  assert.deepEqual(await reconcile("owner/repo"), [])
+  assert.deepEqual(github.writes, [])
 })

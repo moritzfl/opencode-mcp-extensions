@@ -530,6 +530,29 @@ export async function finishFix(repository: string, pr: number, head: string) {
 }
 
 /**
+ * A fix run that pushed nothing leaves the audit comment saying a fix is on its way. Say so no longer.
+ * The fix workflow's own follow-up does this first; this is the backstop when that job could not run.
+ */
+async function handOver(repository: string, pull: Pull, own: Status[]) {
+  const failed = own.find((status) => status.state === "failure")
+  if (!failed) return false
+  const comment = await auditComment(repository, pull.number)
+  const body = comment?.body
+  if (!body?.includes(nextSteps.fixing)) return false
+  const runs = await github<{ workflow_runs: { updated_at: string }[] }>(
+    `repos/${repository}/actions/workflows/${fixWorkflow}/runs?status=completed&per_page=20`,
+  )
+  if (!runs.workflow_runs.some((run) => Date.parse(run.updated_at) > Date.parse(failed.created_at))) return false
+  console.log(`Fix run finished without a new commit for #${pull.number}; handing over.`)
+  await github(`repos/${repository}/issues/comments/${comment.id}`, "PATCH", {
+    body: body.replace(nextSteps.fixing, nextSteps.stuck),
+  })
+  await setStatus(repository, pull.head.sha, "failure", "The fix agent made no change")
+  await requestReview(repository, pull.number)
+  return true
+}
+
+/**
  * Start an audit for every drift PR head that has none. This one rule covers new PRs, new upstream versions,
  * rebases, fix commits, manual pushes and audit runs that died.
  */
@@ -540,6 +563,7 @@ export async function reconcile(repository: string, now = Date.now()) {
   for (const pull of pulls) {
     if (pull.head.repo?.full_name !== repository || !branches.includes(pull.head.ref)) continue
     const own = await statuses(repository, pull.head.sha)
+    if (await handOver(repository, pull, own)) continue
     const [latest] = own
     const minutes = latest ? (now - Date.parse(latest.created_at)) / 60_000 : 0
     if (latest && (latest.state !== "pending" || minutes < staleMinutes)) continue

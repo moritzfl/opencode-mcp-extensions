@@ -7,7 +7,7 @@ on:
     types: [opened, synchronize, reopened]
     branches: [main]
   workflow_run:
-    workflows: ["MCP upstream drift", "Maintain drift PR branches"]
+    workflows: ["MCP upstream drift", "Maintain drift PR branches", "Drift fix", "Drift audit"]
     types: [completed]
   schedule:
     - cron: "*/30 * * * *"
