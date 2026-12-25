@@ -192,7 +192,11 @@ export async function followWebhook(
       return
     }
     if (data.type === "terminated") {
-      const error = S.decodeUnknownSync(S.Struct({ code: S.Int, message: S.String }))(data.error)
+      const { data: details, ...summary } = S.decodeUnknownSync(
+        S.Struct({ code: S.Int, message: S.String, data: S.optionalKey(S.Unknown) }),
+      )(data.error)
+      // OpenCode discards the whole notification if the error data is not an object.
+      const error = object(details) ? { ...summary, data: details } : summary
       const { promise, resolve, reject } = Promise.withResolvers<void>()
       termination = promise
       void (async () => {
