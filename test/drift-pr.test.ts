@@ -47,11 +47,17 @@ const findings = ["Recommendation: merge", "No code change is needed."]
 test("the status line says what is running or what the reader has to do", () => {
   const files = ["drift/spec.json"]
   const status = (run?: typeof copilot, checks = [passing], notes: string[] = findings) =>
-    renderStatus("spec", files, notes, run, checks).split("\n")[0]
+    renderStatus("spec", files, notes, run, checks)
+      .split("\n")
+      .find((line) => line.includes("🤖"))!
 
   assert.equal(status(copilot), "> 🤖 Automated PR · Copilot **recommends merging** · no code changes")
   assert.match(status(copilot, [passing], []), /left \*\*no findings/)
   assert.match(status(undefined, [passing], []), /Waiting for Copilot/)
+  // Without findings, a reader must not take a harmless-looking change list for a review.
+  assert.match(status(undefined, [passing], []), /Not reviewed yet, so please don't merge/)
+  assert.match(renderStatus("spec", files), /posts a comment below and puts its verdict here/)
+  assert.doesNotMatch(renderStatus("spec", files, findings, copilot, [passing]), /Not reviewed yet/)
   // Copilot's own commit moves the head past the check it ran on; its findings show that it finished.
   assert.match(status(undefined), /recommends merging/)
   assert.match(status({ ...copilot, status: "in_progress" }), /still working.*follow/)

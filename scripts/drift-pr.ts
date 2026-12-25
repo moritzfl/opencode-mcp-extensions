@@ -277,7 +277,15 @@ function statusBlock(
         ">",
         ...items,
       ].join("\n")
-    : `> 🤖 Automated PR · ${progress(findings, copilot, checks)} · ${change}`
+    : findings.length
+      ? `> 🤖 Automated PR · ${progress(findings, copilot, checks)} · ${change}`
+      : // Nothing here is a review yet, however harmless the change list looks.
+        [
+          "> [!IMPORTANT]",
+          `> **Not reviewed yet, so please don't merge.** 🤖 Automated PR · ${progress(findings, copilot, checks)} · ${change}`,
+          ">",
+          "> This description only lists what changed. The review comes afterwards: an agent audits the changes, posts a comment below and puts its verdict here.",
+        ].join("\n")
 
   const notes = findings.filter((note, index) => !blockerPrefix.test(note) && (index > 0 || !recommendation.test(note)))
   const unverified = notes
@@ -550,7 +558,7 @@ function renderSource(source: Source, audit: string) {
 
 const howItWorks =
   "Merging marks the listed upstream versions as reviewed. " +
-  "[Automated drift CI] compares upstream with the last recorded versions and opens this PR when tracked parts change. " +
+  "Automated drift CI compares upstream with the last recorded versions and opens this PR when tracked parts change. " +
   "Copilot audits it and may add code or tests to this branch, but nothing merges automatically. " +
   "If the changes reach main another way, a reference-only PR closes itself. " +
   "[Read more about drift automation](../blob/main/README.md#one-time-copilot-setup)."

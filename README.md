@@ -434,8 +434,9 @@ GitHub holds workflows for approval after Copilot pushes. The result workflow th
 this PR changes", but only when the branch itself changed nothing in `.github/`; otherwise it asks for approval. Bot
 pushes run workflows without approval, so publication and maintenance never push a branch that changes `.github/`.
 
-Each PR description reads top-down for a reviewer: a one-line status, Copilot's findings, what changed upstream, what
-the PR changes (from its commit messages and files), then collapsed evidence. The
+Until there are findings, the description warns that nothing has been reviewed yet and says where the review will
+appear. Each PR description reads top-down for a reviewer: a short status, Copilot's findings, what changed upstream,
+what the PR changes (from its commit messages and files), then collapsed evidence. The
 [classification workflow](.github/workflows/drift-pr-classification.yml) recalculates the status line and change section
 when a same-repo `drift/*` PR is opened, synchronized, reopened, or marked ready for review. **Reference-only** means no
 file except the exact drift reference changed; anything else, including tests or tooling, is **Implementation
