@@ -1,18 +1,10 @@
 {
   "format": 1,
-  "audit": [
-    "Recommendation: merge",
-    "Range: OpenCode dev 07c65373387cd49fcc98ae19e943a03c277510d5 → 16cf4bee32b7d609fbd7e6116464d10e2fff60dc; release v2.6.7 stayed at e78283a2217c8c7501c5b45a4687ab1781f8e8c2. The named compare page was opened but failed to load its diff. I used the PR AUDIT PACK only as its bounded, untrusted evidence (never executed), confirmed the target commit with GitHub commit details, and inspected the old and new resolver blobs. The reference diff identifies only packages/core/src/flag/resolve.ts as a changed watched path; the target commit also changes its upstream unit test.",
-    "| upstream path/change | local counterpart or none | decision | evidence |\n| --- | --- | --- | --- |\n| packages/core/src/flag/resolve.ts: resolve each experimental flag from the highest-priority config entry that sets that key, independently of all_flags | None; OpenCode owns flag resolution and the extension consumes the host result | no impact | Commit 16cf4bee32b7d609fbd7e6116464d10e2fff60dc changes this file (old blob db9c1fa5573c06f2d09faade4995fce63d867c6f; new c739491b61b818e078b6107f445cc1b08f34ebbf). Layered configs can now retain an MCP flag set in a lower-priority document when a higher-priority document sets a different flag. |\n| packages/core/test/flag.test.ts: add per-key precedence and all_flags coverage | None; upstream host unit test | no impact | The target commit adds assertions for independent key lookup, explicit false values, and all_flags behavior. No local flag reducer or test should duplicate host internals. |\n| OpenCode release v2.6.7: no source change across this range | Native CLI integration coverage in test/opencode.test.ts | already covered | Both reference snapshots retain commit e78283a2217c8c7501c5b45a4687ab1781f8e8c2; bun run drift:probe exercised release default and experimental MCP negotiation and native OAuth. |",
-    "Compatibility: Runtime — only host config precedence changes; src/index.ts has no parallel resolver, and the extension still initializes through the host plugin context. Transport/protocol — no MCP connection, schema, method, or wire-format changes. OAuth — no OAuth adapter change; the native CLI probe found no headless client-credentials grant in either profile. Server Cards — no discovery/card path change. Tasks — no task wire or GUI implementation change. Events — no subscription, polling, or relay change. Apps — layered experimental.mcp_apps may now survive a higher-priority partial experimental block; Apps remain host-native, and test/opencode.test.ts checks host capability negotiation. Desktop Psychoscript — no watched Desktop plugin-host/runtime path changed; the local GUI contract remains 1.21.",
-    "Unverified: The audit pack reports checksummed 2.6.7 AppImages (x64 SHA-256 fb4107af00a74399028f8f3c12e747001c5897c6a40dba08a877c0fd96a276c2; arm64 SHA-256 a58ad58ba092e8d37c2bced52ab8c5656b278c80474bef8451e3c95a258fced9). No local AppImage was present, so I did not download one; I inspected scripts/desktop-smoke.ts and the GUI contract, but native Desktop Psychoscript rendering was not run.",
-    "Validation: bun run format:check — passed. bun run typecheck — passed (both TypeScript projects). bun run test — passed: 176 passed, 8 skipped, 0 failed (build included). bun run drift:probe — OpenCode 2.6.7: 4 passed, 2 intentionally skipped in native-only mode, 0 failed."
-  ],
   "sources": {
     "OpenCode development": {
       "repo": "anomalyco/opencode",
       "ref": "dev",
-      "commit": "16cf4bee32b7d609fbd7e6116464d10e2fff60dc",
+      "commit": "2b6fbdf18b0f65b3a5026aebc717a3bf419064fa",
       "facts": {
         "MCP dependency: @modelcontextprotocol/client": "2.4.0",
         "MCP dependency: @modelcontextprotocol/core": "2.4.0",
@@ -52,7 +44,7 @@
       },
       "files": {
         "packages/core/src/flag/resolve.ts": "c739491b61b818e078b6107f445cc1b08f34ebbf",
-        "packages/core/src/mcp/client.ts": "e0fd7d689a3cedd89452d7f736853c81d9b8c0f5",
+        "packages/core/src/mcp/client.ts": "740a7244bbf141781163146558cf0c0e60e62d5f",
         "packages/core/src/mcp/connection.ts": "4888bf1b6670816a6685d59d7edd6873311e336b",
         "packages/core/src/mcp/errors.ts": "e093e37d0037ccd81230cc8d1ba638fb0b0f8c4c",
         "packages/core/src/mcp/event-stream.ts": "b1bf84b90d4fc1d11e1fe3c377f281132822fa12",
@@ -134,11 +126,11 @@
         "packages/desktop/apps/desktop/src/plugin_host/native/embeds/mod.rs": "5f58c6afbc8ede9c947b3d51d423cd397936f50b",
         "packages/desktop/apps/desktop/src/plugin_host/native/embeds/poll.rs": "79a79eefa203883699d5663467df7ab915634fde",
         "packages/desktop/apps/desktop/src/plugin_host/native/embeds/service.rs": "59d342ad236845918739c96bdbbcd2747c66d694",
-        "packages/desktop/apps/desktop/src/plugin_host/native/embeds/view.rs": "e272623deaa8674d3c1cde86d13ab87ce02966dc",
+        "packages/desktop/apps/desktop/src/plugin_host/native/embeds/view.rs": "6f01ffe3711e15cf6067edd25dcc371d16be3fd9",
         "packages/desktop/apps/desktop/src/plugin_host/native/embeds/web.rs": "6be1b12c313a8420840c15e9b0a5536027833740",
         "packages/desktop/apps/desktop/src/plugin_host/native/files.rs": "a6d6952e601659dbd8cbbabad5c0c15b88cbe43c",
         "packages/desktop/apps/desktop/src/plugin_host/native/icons.rs": "f2c07c90d6775e5a400b4e0ccead022f5b3f831c",
-        "packages/desktop/apps/desktop/src/plugin_host/native/mod.rs": "5ce7118da3c70d7d537921bba37ef22d8a3a81f1",
+        "packages/desktop/apps/desktop/src/plugin_host/native/mod.rs": "29f637176af3c7bcf77611ff13cc945ffda58e3b",
         "packages/desktop/apps/desktop/src/plugin_host/native/open_in.rs": "37e35a8646ef740ff68e708cdff88e3948f53d74",
         "packages/desktop/apps/desktop/src/plugin_host/native/perf.rs": "682c69c071ed5af1bdbcb2190ecb93e8f7ee9ff3",
         "packages/desktop/apps/desktop/src/plugin_host/native/sidebar.rs": "60c0fb253e8e8234a20b8e5057b5488fc114c683",
