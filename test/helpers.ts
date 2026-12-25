@@ -68,9 +68,11 @@ interface FixtureParams {
 }
 export class McpError extends Error {
   readonly code: number
-  constructor(code: number, message: string) {
+  readonly data?: unknown
+  constructor(code: number, message: string, data?: unknown) {
     super(message)
     this.code = code
+    this.data = data
   }
 }
 export async function mcp(
@@ -92,7 +94,7 @@ export async function mcp(
     result = await handler(method, params)
   } catch (error) {
     if (error instanceof McpError)
-      return json(res, { jsonrpc: "2.0", id, error: { code: error.code, message: error.message } })
+      return json(res, { jsonrpc: "2.0", id, error: { code: error.code, message: error.message, data: error.data } })
     throw error
   }
   if (result === undefined) return json(res, { jsonrpc: "2.0", id, error: { code: -32601, message: "Unknown method" } })

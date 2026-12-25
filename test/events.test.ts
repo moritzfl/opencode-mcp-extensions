@@ -12,7 +12,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import { fromJsonSchema, SUBSCRIPTION_ID_META_KEY, type Client } from "@modelcontextprotocol/client"
 import { followWebhook, receiver } from "../src/events/webhook.ts"
 import { eventList, nextPollDelayMs, pollResult, type EventRequest, type EventStream } from "../src/events/protocol.ts"
-import { discovery, distFile, http, mcp, prefix, stdio, until, context } from "./helpers.ts"
+import { discovery, distFile, http, mcp, McpError, prefix, stdio, until, context } from "./helpers.ts"
 
 const capabilities = { extensions: { [prefix + "events"]: {} } }
 function subscribe(client: Client, name: string) {
@@ -94,6 +94,7 @@ function streamFixture(signal: AbortSignal, overrides: Partial<EventStream> = {}
 type RelayFrame = {
   method?: string
   params?: { cursor: string | null; eventId?: string; truncated?: boolean }
+  error?: { code: number; message: string; data?: unknown }
 }
 async function rawRelay(t: TestContext, url: string) {
   const child = spawn(process.execPath, [distFile("relay.js")], {
@@ -644,6 +645,52 @@ test("webhook cleanup unsubscribes by URL after a lost subscribe response", asyn
   assert.notEqual(unsubscribe.signal, abort.signal)
   assert.deepEqual(timeouts, [3000])
   assert.equal(routes.size, 0)
+})
+
+test("relay error responses keep the upstream error data", async (t) => {
+  const data = { limit: "subscriptions", max: 5 }
+  const url = await http(t, (req, res) =>
+    mcp(req, res, (method) => {
+      if (method === "server/discover") return discovery(capabilities.extensions)
+      if (method === "events/list")
+        return { events: [{ name: "build", delivery: ["poll"], inputSchema: {}, payloadSchema: {} }] }
+      if (method === "events/poll") throw new McpError(-32013, "Too many subscriptions", data)
+    }),
+  )
+  const relay = await rawRelay(t, url)
+  relay.start(null)
+  assert.deepEqual((await relay.next()).error, { code: -32013, message: "Too many subscriptions", data })
+})
+
+test("webhook terminated delivery keeps only object error data", async (t) => {
+  const summary = { code: -32013, message: "done" }
+  for (const [data, expected] of [
+    [
+      { limit: "subscriptions", max: 5 },
+      { ...summary, data: { limit: "subscriptions", max: 5 } },
+    ],
+    ["not an object", summary],
+  ]) {
+    const { listener, routes } = webhookFixture()
+    const abort = new AbortController()
+    t.after(() => abort.abort())
+    const notified: unknown[] = []
+    const stream = streamFixture(abort.signal, {
+      async notify(_method, fields) {
+        notified.push(fields.error)
+      },
+      stop: () => abort.abort(),
+    })
+    const request = (async (method: string) =>
+      method === "events/subscribe"
+        ? { id: "sub-1", cursor: null, truncated: false, refreshBefore: new Date(Date.now() + 60000).toISOString() }
+        : {}) as unknown as EventRequest
+    const following = assert.rejects(followWebhook(listener, request, stream), { name: "AbortError" })
+    await until(() => [...routes.values()][0]?.id === "sub-1")
+    await [...routes.values()][0].deliver({ type: "terminated", error: { ...summary, data } })
+    await following
+    assert.deepEqual(notified, [expected])
+  }
 })
 
 test("webhook terminated delivery makes late gap/event/terminated callbacks wait", async (t) => {

@@ -173,9 +173,9 @@ downstream.onmessage = async (frame) => {
   const id = frame.id
   const respond = (result: Record<string, unknown>) =>
     downstream.send({ jsonrpc: "2.0", id, result: { resultType: "complete", ...result } })
-  const reject = async (code: number, message: string) => {
+  const reject = async (code: number, message: string, data?: unknown) => {
     if (pool.signal.aborted) return
-    await downstream.send({ jsonrpc: "2.0", id, error: { code, message } }).catch(() => {})
+    await downstream.send({ jsonrpc: "2.0", id, error: { code, message, data } }).catch(() => {})
   }
   try {
     if (method === "server/discover")
@@ -205,9 +205,11 @@ downstream.onmessage = async (frame) => {
     }
     await respond({ _meta: { [SUBSCRIPTION_ID_META_KEY]: id } })
   } catch (error) {
-    const code = object(error) && typeof error.code === "number" && Number.isInteger(error.code) ? error.code : -32603
     void updateStatus({ error: message(error) })
-    await reject(code, message(error))
+    // SDK transport errors have string codes; their data describes the HTTP exchange, not a JSON-RPC error.
+    if (object(error) && typeof error.code === "number" && Number.isInteger(error.code))
+      await reject(error.code, message(error), error.data)
+    else await reject(-32603, message(error))
   }
 }
 downstream.onclose = async () => {
