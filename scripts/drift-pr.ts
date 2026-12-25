@@ -611,7 +611,9 @@ export function renderBody(
     ...(sources.length
       ? sources.map((source) => renderSource(source, split.audit))
       : ["No structured change list is available. See the raw drift report below."]),
-    ...(sources.length && quiet.length ? [`**No tracked changes:** ${quiet.join(", ")}`] : []),
+    ...(sources.length && quiet.length
+      ? [`**Unchanged since main:** ${quiet.join(", ")} — already recorded and reviewed; only the sources above moved.`]
+      : []),
     renderClassification(scope, files, commits),
     "## More detail",
     details("How this PR works", copilotAudits() ? howItWorks : howAgentsWork),

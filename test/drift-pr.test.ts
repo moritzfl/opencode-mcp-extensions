@@ -186,7 +186,11 @@ test("description explains upstream changes and this PR before collapsed evidenc
   assert.ok(
     visible.includes("### OpenCode development\n\n- Support MCP events poll delivery\n- Plus 1 maintenance commit"),
   )
-  assert.ok(visible.includes("**No tracked changes:** OpenCode release (v2.6.7)"))
+  assert.ok(
+    visible.includes(
+      "**Unchanged since main:** OpenCode release (v2.6.7) — already recorded and reviewed; only the sources above moved.",
+    ),
+  )
   assert.ok(visible.includes("- **Accept empty titles** (bbbbbbb)\n  Servers may send them."))
   assert.ok(visible.startsWith("<!-- DRIFT-VERDICT:BEGIN -->") && visible.includes("· changes code, tests"))
   assert.doesNotMatch(visible, /unrelated|AUDIT PACK|Co-authored|update opencode reference/)
