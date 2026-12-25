@@ -3,11 +3,11 @@ name: Drift agent
 # Starts an audit for every drift PR head that has none. It runs trusted code from the default branch and never
 # checks out the PR.
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened]
-    branches: [main]
+  # No pull_request_target: its runs on drift branches startup-failed every time (0 jobs, instant),
+  # while every other trigger succeeded. Classification completion covers opened/synchronized/reopened.
   workflow_run:
-    workflows: ["MCP upstream drift", "Maintain drift PR branches", "Drift fix", "Drift audit"]
+    workflows:
+      ["MCP upstream drift", "Maintain drift PR branches", "Drift fix", "Drift audit", "Drift PR classification"]
     types: [completed]
   schedule:
     - cron: "*/30 * * * *"
@@ -23,9 +23,7 @@ concurrency:
 jobs:
   audit:
     name: Start missing audits
-    if: >-
-      vars.DRIFT_AGENT != 'copilot' && (github.event_name != 'pull_request_target' ||
-      startsWith(github.event.pull_request.head.ref, 'drift/'))
+    if: vars.DRIFT_AGENT != 'copilot'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
