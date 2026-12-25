@@ -20,8 +20,10 @@ export const scopes = {
 export const mandatoryDeliveryInstructions =
   'Record your findings for the human reviewer in a top-level "audit" array of the drift reference file (drift/spec.json or drift/opencode.json), and commit it even when no code changes are needed: it is the only part of your audit that reviewers see. ' +
   'The first string is exactly "Recommendation: merge" or "Recommendation: do not merge yet". For "do not merge yet", add one "Blocker: <what is wrong>. Fix: <what to do>. Details: <why, with evidence>." string per problem that makes merging wrong, and first fix every blocker you can fix yourself on this branch. ' +
-  "Each of these strings is one plain sentence under 200 characters for a reader who has not seen your log: no commit hashes, tables, file lists, or command output, which belong in your task output. " +
-  'Start anything you could not check, but that does not block merging, with "Unverified: ". Add at most three more short plain-language sentences about what matters for this plugin and what you changed. ' +
+  'Then explain the verdict with one "Reason: <upstream change>, so <what it means for this plugin>." string for each upstream change that decided it, at most four, naming the change as the PR description lists it under "What changed upstream". ' +
+  "Each of these strings is one plain sentence under 240 characters for a reader who has not seen your log: no commit hashes, tables, file lists, or command output, which belong in your task output. " +
+  'Start anything you could not check, but that does not block merging, with "Unverified: ". Add at most two more short plain-language sentences about what you changed. ' +
+  "Before committing, run `node --experimental-strip-types scripts/drift-pr.ts check-findings` with the reference file as its argument and fix what it reports. " +
   "If you commit implementation changes, reviewers read your commit messages in the PR description: state the outcome in a plain-language subject and explain why it was needed in one to three sentences in the message body. " +
   "Delivery contract: complete the substantive audit and report its classification, implications, exact format/typecheck/test commands and results, and any implementation changes in the task output. " +
   "Do not attempt to publish a PR comment with gh or another API; the repository workflow publishes a github-actions[bot]-attributed [Automated Copilot audit] result after the Copilot check completes. " +
@@ -171,6 +173,23 @@ const recommendation = /^recommendation:\s*(do not merge yet|merge)\b/i
 
 const blockerPrefix = /^blocker:\s*/i
 const unverifiedPrefix = /^(?:unverified|not verified):\s*/i
+const reasonPrefix = /^reason:\s*/i
+
+/** What keeps findings from reading as a verdict. Copilot checks its own note with this before committing. */
+export function findingProblems(findings: readonly string[]): string[] {
+  const advice = recommendation.exec(findings[0] ?? "")?.[1]?.toLowerCase()
+  const tooLong = findings.filter((note) => !blockerPrefix.test(note) && (note.length > 240 || /[\n|]/.test(note)))
+  return [
+    ...(advice ? [] : ['Start with "Recommendation: merge" or "Recommendation: do not merge yet".']),
+    ...(findings.some((note) => reasonPrefix.test(note))
+      ? []
+      : ['Add "Reason: " entries that tie the verdict to the upstream changes.']),
+    ...(advice === "do not merge yet" && !findings.some((note) => blockerPrefix.test(note))
+      ? ['Add a "Blocker: " entry that says why not to merge.']
+      : []),
+    ...tooLong.map((note) => `Use one plain sentence under 240 characters, not a table: ${note.slice(0, 60)}`),
+  ]
+}
 
 /** Everything that stops a merge, as one list the reader can work through. */
 function mergeBlockers(findings: readonly string[], copilot: Check | undefined, checks: readonly Check[]) {
@@ -263,7 +282,8 @@ function statusBlock(
   const unverified = notes
     .filter((note) => unverifiedPrefix.test(note))
     .map((note) => note.replace(unverifiedPrefix, ""))
-  const other = notes.filter((note) => !unverifiedPrefix.test(note))
+  const reasons = notes.filter((note) => reasonPrefix.test(note)).map((note) => note.replace(reasonPrefix, ""))
+  const other = notes.filter((note) => !unverifiedPrefix.test(note) && !reasonPrefix.test(note))
   // Copilot does not always keep to short sentences, so only those stay visible.
   const short = other.filter((note) => note.length <= 240).slice(0, 3)
   const long = other.filter((note) => !short.includes(note))
@@ -274,8 +294,12 @@ function statusBlock(
     ).join("\n")
   // With named blockers, the remaining notes are background.
   const background = findings.some((note) => blockerPrefix.test(note))
+  const advice = recommendation.exec(findings[0] ?? "")?.[1]?.toLowerCase()
+  const question = advice === "merge" && !background ? "## Why merge" : "## Why not merge yet"
+  const why = reasons.length ? bullets(reasons) : "Copilot gave no short reasons."
   return [
     head,
+    ...(reasons.length || (advice && !background) ? [`${question}\n\n${why}`] : []),
     ...(unverified.length ? [`**Not verified:**\n${bullets(unverified)}`] : []),
     ...(short.length && !background ? [`## Copilot's findings\n\n${bullets(short)}`] : []),
     ...(background && other.length ? [details("Copilot's other notes", bullets(other, 1_000))] : []),
@@ -683,6 +707,11 @@ async function main(args: string[]) {
       renderReviewVerdict(selected, files, headSha, undefined, [], findings),
     )
     await writeFile(bodyFile, preserveReviewVerdict(pending, body, headSha))
+    return
+  }
+  if (command === "check-findings" && rest.length === 1) {
+    const problems = findingProblems(parseFindings(await readFile(rest[0], "utf8")))
+    if (problems.length) throw new Error(problems.join("\n"))
     return
   }
   if (command === "findings" && rest.length === 1) {

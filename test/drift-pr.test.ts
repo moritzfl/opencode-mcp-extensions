@@ -29,6 +29,7 @@ import {
   replaceClassification,
   replaceReviewVerdict,
 } from "../scripts/drift-pr.ts"
+import { findingProblems, renderStatus as statusFor } from "../scripts/drift-pr.ts"
 import { reauthor } from "../scripts/reauthor-copilot.ts"
 
 const head = "a".repeat(40)
@@ -604,4 +605,38 @@ test("drift branch fetches accept rewritten history", async () => {
     assert.ok(fetches.length > 0, file)
     for (const line of fetches) assert.ok(line.includes('"+refs/heads/$BRANCH:'), `${file}: ${line}`)
   }
+})
+
+test("the description explains the verdict", () => {
+  const files = ["drift/opencode.json"]
+  assert.match(
+    statusFor("opencode", files, [
+      "Recommendation: merge",
+      "Reason: Flags resolve per key, so only the host is affected.",
+    ]),
+    /## Why merge\n\n- Flags resolve per key/,
+  )
+  assert.match(
+    statusFor("opencode", files, [
+      "Recommendation: do not merge yet",
+      "Reason: Polling got a minimum, so the relay is too fast.",
+      "Blocker: Polling is too fast. Fix: Raise it. Details: Upstream requires it.",
+    ]),
+    /## Why not merge yet\n\n- Polling got a minimum/,
+  )
+  assert.match(statusFor("opencode", files, ["Recommendation: merge"]), /## Why merge\n\nCopilot gave no short reasons/)
+  assert.doesNotMatch(statusFor("opencode", files), /## Why/)
+  assert.deepEqual(
+    findingProblems(["Recommendation: merge", "Reason: Flags resolve per key, so only the host is affected."]),
+    [],
+  )
+  assert.deepEqual(
+    findingProblems([
+      "Recommendation: do not merge yet",
+      "Reason: Polling got a minimum, so the relay is too fast.",
+      "Blocker: Polling is too fast. Fix: Raise it. Details: Upstream requires it.",
+    ]),
+    [],
+  )
+  assert.equal(findingProblems(["Recommendation: do not merge yet", "| path | decision |"]).length, 3)
 })

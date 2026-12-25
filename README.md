@@ -408,6 +408,9 @@ events and skips duplicate manual dispatch. With only `GITHUB_TOKEN`, the workfl
 can suppress bot-authored events. Later reviewer pushes trigger normal PR workflows. The initial body is already
 classified.
 
+The PR description answers why Copilot does or does not recommend merging, one reason per upstream change. Copilot
+checks its note with `check-findings` before committing.
+
 While Copilot is working on a drift branch, publication and maintenance leave it alone until their next run.
 
 An audit that finishes without committing findings is requested again by the next drift or maintenance run.
