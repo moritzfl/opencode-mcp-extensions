@@ -118,7 +118,7 @@ async function follow(id: string | number, params: typeof subscribeParams.Type, 
     },
     async event(data, value) {
       const event = S.decodeUnknownSync(occurrence)(data)
-      if (event.name !== type.name || (await payload(event.data)).issues) throw new Error("Invalid event payload.")
+      if (event.name !== type.name || (await payload(event.data)).issues) return
       await notify("event", { ...event, cursor: value })
       position = value
       void updateStatus({ lastEventAt: new Date().toISOString(), lastEventName: event.name })
@@ -133,9 +133,10 @@ async function follow(id: string | number, params: typeof subscribeParams.Type, 
   try {
     if (listener && availableMode(type) === "webhook") return await followWebhook(listener, request, stream)
     while (!signal.aborted) {
+      const requestCursor = position
       const batch = await request(
         "events/poll",
-        { cursor: position, maxAgeMs: params.maxAgeMs, maxEvents: 100 },
+        { cursor: requestCursor, maxAgeMs: params.maxAgeMs, maxEvents: 100 },
         pollResult,
         signal,
       )
@@ -146,11 +147,12 @@ async function follow(id: string | number, params: typeof subscribeParams.Type, 
       for (const [index, event] of batch.events.entries())
         await stream.event(event, index === batch.events.length - 1 ? batch.cursor : position)
       void updateStatus({ lastPollAt: new Date().toISOString() })
-      if (!batch.events.length && position !== batch.cursor) {
+      if (position !== batch.cursor) {
         await notify("heartbeat", { cursor: batch.cursor })
         position = batch.cursor
       }
-      if (!batch.hasMore || !batch.events.length) await sleep(nextPollDelayMs(batch.nextPollMs), undefined, { signal })
+      const progress = batch.events.length > 0 || batch.cursor !== requestCursor
+      if (!batch.hasMore || !progress) await sleep(nextPollDelayMs(batch.nextPollMs), undefined, { signal })
     }
   } finally {
     clearInterval(heartbeat)
