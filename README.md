@@ -422,10 +422,11 @@ itself.
    [fix agent](.github/workflows/drift-fix.md) commits to the same branch, limited to `src/`, `test/`, `docs/` and
    `README.md`, and the result is audited again. After two rounds, or when the fix agent changes nothing, you are asked.
 
-Both agents are [GitHub Agentic Workflows](https://github.github.com/gh-aw/) running Claude Sonnet 5.6 with high
-reasoning. Recompile with `gh aw compile`. They need two secrets: `COPILOT_GITHUB_TOKEN`, a fine-grained token with only
-the **Copilot Requests** permission, and `COPILOT_BOT_TOKEN`, which pushes fixes and marks PRs ready. Running the audit
-by hand with `replay` checks a past `<base>..<head>` range without publishing.
+Both agents are [GitHub Agentic Workflows](https://github.github.com/gh-aw/) running GPT-5.6 Luna with high reasoning,
+GitHub's economy tier: a fraction of Sonnet's cost, at some risk to judgement quality. Recompile with `gh aw compile`.
+They need two secrets: `COPILOT_GITHUB_TOKEN`, a fine-grained token with only the **Copilot Requests** permission, and
+`COPILOT_BOT_TOKEN`, which pushes fixes and marks PRs ready. Running the audit by hand with `replay` checks a past
+`<base>..<head>` range without publishing.
 
 Set the repository variable `DRIFT_AGENT` to `copilot` to go back to Copilot cloud agent audits, described below.
 Copilot resolves rebase conflicts in both modes.

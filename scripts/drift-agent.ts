@@ -522,7 +522,7 @@ export async function finishFix(repository: string, pr: number, head: string) {
   const comment = await auditComment(repository, pr)
   if (comment?.body) {
     const body = comment.body.replace(nextSteps.fixing, nextSteps.stuck)
-    await github(`repos/${repository}/issues/comments/${comment.id}`, "PATCH", { body })
+    await github(`repos/${repository}/issues/comments/${comment!.id}`, "PATCH", { body })
   }
   await setStatus(repository, head, "failure", "The fix agent made no change")
   await requestReview(repository, pr)
@@ -544,7 +544,7 @@ async function handOver(repository: string, pull: Pull, own: Status[]) {
   )
   if (!runs.workflow_runs.some((run) => Date.parse(run.updated_at) > Date.parse(failed.created_at))) return false
   console.log(`Fix run finished without a new commit for #${pull.number}; handing over.`)
-  await github(`repos/${repository}/issues/comments/${comment.id}`, "PATCH", {
+  await github(`repos/${repository}/issues/comments/${comment!.id}`, "PATCH", {
     body: body.replace(nextSteps.fixing, nextSteps.stuck),
   })
   await setStatus(repository, pull.head.sha, "failure", "The fix agent made no change")
