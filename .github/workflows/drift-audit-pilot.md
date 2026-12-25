@@ -9,7 +9,8 @@ on:
         required: false
         type: string
       replay:
-        description: "Instead of a PR: <base-sha>..<head-sha> of this repository (never comments)"
+        description:
+          "Instead of a PR: <base-sha>..<head-sha> of this repository, optionally followed by :spec (never comments)"
         required: false
         type: string
       dry_run:
@@ -106,10 +107,12 @@ pre-agent-steps:
       cp -r scripts "$evidence/tools"
       echo '{ "type": "module" }' > "$evidence/package.json"
       if [ -n "$REPLAY" ]; then
-        [[ "$REPLAY" =~ ^([0-9a-f]{40})\.\.([0-9a-f]{40})$ ]] || { echo "::error::Replay needs <base-sha>..<head-sha>."; exit 1; }
-        base="${BASH_REMATCH[1]}" head="${BASH_REMATCH[2]}"
+        [[ "$REPLAY" =~ ^([0-9a-f]{40})\.\.([0-9a-f]{40})(:(spec|opencode))?$ ]] || { echo "::error::Replay needs <base-sha>..<head-sha>."; exit 1; }
+        base="${BASH_REMATCH[1]}" head="${BASH_REMATCH[2]}" scope="${BASH_REMATCH[4]}"
         git fetch --no-tags --depth=1 origin "$base" "$head"
-        if git diff --quiet "$base" "$head" -- drift/opencode.json; then scope=spec; else scope=opencode; fi
+        if [ -z "$scope" ]; then
+          if git diff --quiet "$base" "$head" -- drift/opencode.json; then scope=spec; else scope=opencode; fi
+        fi
       else
         [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]] || { echo "::error::Not a pull request number."; exit 1; }
         read -r repository branch base_tip head < <(gh api "/repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" \

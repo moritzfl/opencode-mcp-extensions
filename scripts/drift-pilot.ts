@@ -155,7 +155,12 @@ export async function collectEvidence(base: Reference, head: Reference, out: str
 }
 
 /** Run the repository checks outside the agent, so their results cannot be talked into passing. */
-export function runChecks(versions: readonly string[], probe: boolean, out: string): Result[] {
+export function runChecks(
+  versions: readonly string[],
+  probe: boolean,
+  out: string,
+  scripts: Record<string, string>,
+): Result[] {
   const run = (name: string, args: string[], env: Record<string, string> = {}): Result => {
     const done = spawnSync("bun", ["run", ...args], {
       encoding: "utf8",
@@ -170,18 +175,19 @@ export function runChecks(versions: readonly string[], probe: boolean, out: stri
     const note = passed ? `${passed} passed, ${count("skipped") ?? 0} skipped` : undefined
     return { name, ok: done.status === 0, ...(note ? { note } : {}) }
   }
-  return [
-    run("Format", ["format:check"]),
-    run("Types", ["typecheck"]),
-    run("Tests", ["test"]),
-    ...(probe ? [run("OpenCode CLI probe", ["drift:probe"])] : []),
-    ...versions.map((version) =>
-      run(`Desktop ${version}`, ["smoke:desktop"], {
-        TEST_OPENCODE_VERSION: version,
-        TEST_DESKTOP_SMOKE_SOFTWARE: "1",
-      }),
-    ),
+  const checks: [name: string, script: string, env?: Record<string, string>][] = [
+    ["Format", "format:check"],
+    ["Types", "typecheck"],
+    ["Tests", "test"],
+    ...(probe ? [["OpenCode CLI probe", "drift:probe"] as [string, string]] : []),
+    ...versions.map((version): [string, string, Record<string, string>] => [
+      `Desktop ${version}`,
+      "smoke:desktop",
+      { TEST_OPENCODE_VERSION: version, TEST_DESKTOP_SMOKE_SOFTWARE: "1" },
+    ]),
   ]
+  // A replayed older tree may not have every check yet; that is not a failure.
+  return checks.filter(([, script]) => script in scripts).map(([name, script, env]) => run(name, [script], env))
 }
 
 const text = (value: unknown, limit: number) =>
@@ -395,12 +401,12 @@ async function main([command, ...rest]: string[]) {
   }
   if (command === "checks" && rest.length === 2) {
     const [scope, out] = rest
-    const pkg = await json<{ devDependencies: Record<string, string> }>("package.json")
+    const pkg = await json<{ scripts: Record<string, string>; devDependencies: Record<string, string> }>("package.json")
     const release = (await json<Reference>(scopes[scope as Scope].reference)).sources["OpenCode release"]
     const versions = [
       ...new Set([release?.ref.replace(/^v/, ""), pkg.devDependencies["@opencode/plugin"]].filter((v) => v)),
     ] as string[]
-    const results = runChecks(versions, scope === "opencode", out)
+    const results = runChecks(versions, scope === "opencode", out, pkg.scripts)
     await writeFile(join(out, "results.json"), JSON.stringify(results, null, 2) + "\n")
     for (const result of results) console.log(`${result.ok ? "pass" : "FAIL"} ${result.name} ${result.note ?? ""}`)
     return

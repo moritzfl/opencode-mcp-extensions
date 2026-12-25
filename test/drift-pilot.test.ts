@@ -5,6 +5,7 @@ import {
   commentMarker,
   findingProblems,
   renderComment,
+  runChecks,
   type Evidence,
   type Findings,
   postComment,
@@ -144,4 +145,8 @@ test("reruns update the pilot's own comment instead of adding one", async (t) =>
     calls.filter((call) => !call.startsWith("GET")),
     ["POST issues/7/comments", "PATCH issues/comments/2"],
   )
+})
+
+test("checks a tree does not define are left out rather than failed", () => {
+  assert.deepEqual(runChecks(["2.5.1"], true, ".", {}), [])
 })
