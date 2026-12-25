@@ -372,45 +372,15 @@ export function preserveReviewVerdict(body: string, previousBody: string, headSh
   return previous.includes(verdictHeadMarker(headSha)) ? replaceReviewVerdict(body, previous) : body
 }
 
-// The manual pilot audit's block: a second opinion below the verdict, or above it while it blocks the merge.
-const pilotBlock = /<!-- DRIFT-PILOT:BEGIN ([a-f0-9]{40}) -->\r?\n([\s\S]*?)\r?\n<!-- DRIFT-PILOT:END -->/
-const outdatedPilot = "<details>\n<summary>Outdated pilot audit"
-const maxDescriptionLength = 65_000
+export const pilotMarker = "<!-- drift-audit-pilot -->"
 
-/** GitHub caps descriptions; the source evidence at the end is the part that can give way. */
-function fitDescription(body: string) {
-  const excess = body.length - maxDescriptionLength
-  if (excess <= 0) return body
-  const start = body.indexOf("<summary>Source evidence used for the audit")
-  const end = body.lastIndexOf("\n```", body.lastIndexOf("</details>"))
-  const note = "\n... truncated; full output is in the workflow log."
-  const keep = end - excess - note.length
-  return start < 0 || keep < start + 200 ? undefined : body.slice(0, keep) + note + body.slice(end)
-}
-
-/**
- * Add or replace the pilot report, collapsed as outdated once the branch moved past the audited commit.
- * Returns undefined when the description has no room for it.
- */
-export function placePilotReport(body: string, auditedSha: string, report: string, headSha: string) {
-  const current = auditedSha === headSha || report.replaceAll("\r\n", "\n").startsWith(outdatedPilot)
-  const content = current
-    ? report
-    : details(`Outdated pilot audit of ${auditedSha.slice(0, 7)}; the branch has changed since`, report)
-  const block = `<!-- DRIFT-PILOT:BEGIN ${fullHeadSha(auditedSha)} -->\n${content}\n<!-- DRIFT-PILOT:END -->`
-  const rest = body.replace(new RegExp(`${pilotBlock.source}(?:\\r?\\n)*`), "")
-  // A blocker must not hide under a status that recommends merging.
-  const verdict = content.startsWith("## ⛔") ? -1 : rest.indexOf(verdictEndMarker)
-  const at = verdict < 0 ? 0 : verdict + verdictEndMarker.length
-  const before = rest.slice(0, at)
-  const after = rest.slice(at).replace(/^\s+/, "")
-  return fitDescription([before, block, after].filter(Boolean).join("\n\n"))
-}
-
-/** Keep the pilot report of the previous description, if there is one and it still fits. */
-export function carryPilotReport(body: string, previousBody: string, headSha: string) {
-  const [, auditedSha, report] = pilotBlock.exec(previousBody) ?? []
-  return (auditedSha && placePilotReport(body, auditedSha, report, headSha)) || body
+/** The pilot comment describes one commit. Collapse it once the branch has moved on. */
+export function agePilotComment(body: string, headSha: string) {
+  const [, head, audited, report] =
+    /^(<!-- drift-audit-pilot -->\r?\n<!-- audited:([a-f0-9]{40}) -->)\r?\n\r?\n([\s\S]*)$/.exec(body) ?? []
+  const summary = "⚠️ Outdated pilot audit"
+  if (!audited || audited === headSha || report.startsWith(`<details>\n<summary>${summary}`)) return body
+  return `${head}\n\n${details(`${summary} of ${audited.slice(0, 7)}: the branch has changed since`, report.trimEnd())}`
 }
 
 export function renderResultComment(
@@ -771,8 +741,10 @@ async function main(args: string[]) {
     ])
     const checks: Check[] = JSON.parse(checksText).check_runs
     const copilot = checks.filter((check) => check.name === "copilot").sort((a, b) => b.id - a.id)[0]
-    const updated = replaceReviewVerdict(body, renderReviewVerdict(selected, files, headSha, copilot, checks, findings))
-    await writeFile(bodyFile, carryPilotReport(updated, updated, headSha))
+    await writeFile(
+      bodyFile,
+      replaceReviewVerdict(body, renderReviewVerdict(selected, files, headSha, copilot, checks, findings)),
+    )
     if (copilot ? copilot.status === "completed" : findings.length) {
       await writeFile(commentFile, renderResultComment(copilot, checks, findings))
     }
@@ -803,8 +775,12 @@ async function main(args: string[]) {
   if (command === "preserve" && rest.length === 3) {
     const [bodyFile, previousBodyFile, headSha] = rest
     const [body, previousBody] = await Promise.all([readFile(bodyFile, "utf8"), readFile(previousBodyFile, "utf8")])
-    const preserved = preserveReviewVerdict(preserveTaskMarker(body, previousBody), previousBody, headSha)
-    await writeFile(bodyFile, carryPilotReport(preserved, previousBody, headSha))
+    await writeFile(bodyFile, preserveReviewVerdict(preserveTaskMarker(body, previousBody), previousBody, headSha))
+    return
+  }
+  if (command === "age-pilot" && rest.length === 2) {
+    const [headSha, commentFile] = rest
+    await writeFile(commentFile, agePilotComment(await readFile(commentFile, "utf8"), fullHeadSha(headSha)))
     return
   }
   if (command === "task-payload" && rest.length === 4) {
@@ -843,6 +819,7 @@ async function main(args: string[]) {
       "       node --experimental-strip-types scripts/drift-pr.ts task-status <head-sha> <body>\n" +
       "       node --experimental-strip-types scripts/drift-pr.ts task-marker <head-sha> <body>\n" +
       "       node --experimental-strip-types scripts/drift-pr.ts preserve <body> <previous-body> <head-sha>\n" +
+      "       node --experimental-strip-types scripts/drift-pr.ts age-pilot <head-sha> <comment>\n" +
       "       node --experimental-strip-types scripts/drift-pr.ts task-payload <owner/repo> <pr-number> <head-ref> <output>\n" +
       "       node --experimental-strip-types scripts/drift-pr.ts task-comment-payload <owner/repo> <pr-number> <head-ref> <output>\n" +
       "       node --experimental-strip-types scripts/drift-pr.ts rebase-task-status <head-sha> <body>\n" +

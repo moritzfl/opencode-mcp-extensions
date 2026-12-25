@@ -413,10 +413,9 @@ The PR description answers why Copilot does or does not recommend merging, one r
 checks its note with `check-findings` before committing.
 
 A pilot with [GitHub Agentic Workflows](.github/workflows/drift-audit-pilot.md) can be run by hand for a drift PR to
-compare audits. It runs the checks itself and gives the agent the full upstream source and no write access. Its report
-goes into the PR description, below the status or above it while it blocks the merge, with one comment pointing to it;
-reruns replace both, and it is collapsed as outdated once the branch moves on. The `replay` input audits a past
-`<base>..<head>` range without publishing. It needs a `COPILOT_GITHUB_TOKEN` secret, a fine-grained token with only the
+compare audits. It runs the checks itself, gives the agent the full upstream source and no write access, and posts one
+comment that reruns update and that is collapsed as outdated once the branch moves on. The `replay` input audits a past
+`<base>..<head>` range without commenting. It needs a `COPILOT_GITHUB_TOKEN` secret, a fine-grained token with only the
 **Copilot Requests** permission.
 
 While Copilot is working on a drift branch, publication and maintenance leave it alone until their next run.

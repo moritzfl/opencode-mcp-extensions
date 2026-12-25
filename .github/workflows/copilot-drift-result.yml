@@ -226,20 +226,39 @@ jobs:
                 --input "$RUNNER_TEMP/copilot-drift-updated-body-$pr_number.json" > /dev/null
               echo "::notice::Updated the review status of PR #$pr_number for head $head_sha."
             fi
-            if [[ ! -f "$comment_file" ]]; then
-              echo "::notice::No audit result yet for PR #$pr_number at $head_sha."
-              continue
-            fi
-
             comments_file="$RUNNER_TEMP/copilot-drift-comments-$pr_number.json"
             gh api --paginate --slurp "/repos/$REPOSITORY/issues/$pr_number/comments?per_page=100" \
               > "$comments_file"
+            # A manual pilot audit of an earlier head must not read as current.
+            pilot_comment=$(jq -c \
+              '[.[][] | select(.user.login == "github-actions[bot]")
+                | select((.body // "") | startswith("<!-- drift-audit-pilot -->"))] | last // empty' \
+              "$comments_file")
+            if [[ -n "$pilot_comment" ]]; then
+              pilot_file="$RUNNER_TEMP/copilot-drift-pilot-$pr_number.md"
+              jq -j '.body' <<< "$pilot_comment" > "$pilot_file"
+              node --experimental-strip-types scripts/drift-pr.ts age-pilot "$head_sha" "$pilot_file"
+              if ! jq -e --rawfile body "$pilot_file" '.body == $body' <<< "$pilot_comment" > /dev/null; then
+                jq -n --rawfile body "$pilot_file" '{body: $body}' > "$pilot_file.json"
+                gh api --method PATCH "/repos/$REPOSITORY/issues/comments/$(jq -r .id <<< "$pilot_comment")" \
+                  --input "$pilot_file.json" > /dev/null
+              fi
+            fi
             # Keep one current result comment. The prefix also matches older per-check markers.
             existing_comment=$(jq -c \
               '[.[][] | select(.user.login == "github-actions[bot]")
                 | select((.body // "") | contains("<!-- automated-copilot-result"))]
                 | sort_by(.id) | last // empty' \
               "$comments_file")
+            # Without a result for this head, an earlier one must not keep speaking for the branch.
+            if [[ ! -f "$comment_file" ]]; then
+              if [[ -z "$existing_comment" ]]; then
+                echo "::notice::No audit result yet for PR #$pr_number at $head_sha."
+                continue
+              fi
+              printf '%s\n\n%s' '**[Automated Copilot audit]** Not reviewed yet: there is no finished audit of the latest commit.' \
+                '<!-- automated-copilot-result -->' > "$comment_file"
+            fi
             jq -n --rawfile body "$comment_file" '{body: $body}' \
               > "$RUNNER_TEMP/copilot-drift-comment-$pr_number.json"
             if [[ -z "$existing_comment" ]]; then

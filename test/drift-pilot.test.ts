@@ -2,15 +2,14 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import {
   changedSources,
-  commentMarker,
   findingProblems,
-  renderReport,
+  renderComment,
   runChecks,
   type Evidence,
   type Findings,
-  publishReport,
+  postComment,
 } from "../scripts/drift-pilot.ts"
-import { carryPilotReport, placePilotReport, recordTask, renderBody } from "../scripts/drift-pr.ts"
+import { agePilotComment, pilotMarker as commentMarker } from "../scripts/drift-pr.ts"
 
 const before = "a".repeat(40)
 const after = "b".repeat(40)
@@ -98,8 +97,12 @@ test("a verdict and the changes that need work must agree", () => {
 
 test("the comment leads with the verdict and links each change to its source", () => {
   const covered: Findings = { ...findings, changes: [{ ...findings.changes[0], impact: "covered" }] }
-  const body = renderReport(covered, evidence, [{ name: "Tests", ok: true, note: "3 passed, 0 skipped" }], context)
-  assert.ok(body.startsWith(`## ✅ Pilot audit: safe to merge\n\nUpstream only reorders its own flags.`))
+  const body = renderComment(covered, evidence, [{ name: "Tests", ok: true, note: "3 passed, 0 skipped" }], context)
+  assert.ok(
+    body.startsWith(
+      `${commentMarker}\n<!-- audited:${evidence.head} -->\n\n## ✅ Pilot audit: safe to merge\n\nUpstream only reorders its own flags.`,
+    ),
+  )
   assert.match(body, /\| ✅ \| \[Flags resolve per key\]\(https:\/\/github\.com\/anomalyco\/opencode\/commit\/d{40}\)/)
   assert.match(body, /\[`src\/index\.ts`\]\(https:\/\/github\.com\/owner\/repo\/blob\/c{40}\/src\/index\.ts\)/)
   assert.match(body, /\*\*Checked:\*\* ✅ Tests \(3 passed, 0 skipped\)/)
@@ -120,7 +123,7 @@ test("what to fix comes first, once, and quiet changes are folded away", () => {
       { ...change, impact: "covered", title: "Titles" },
     ],
   }
-  const body = renderReport(blocked, evidence, [{ name: "Types", ok: false }], context)
+  const body = renderComment(blocked, evidence, [{ name: "Types", ok: false }], context)
   assert.match(body, /## ⛔ Pilot audit: do not merge yet/)
   assert.ok(body.indexOf("**Types failed.**") < body.indexOf("**Polling too fast**"))
   assert.ok(body.indexOf("**Fix:** Wait three seconds") < body.indexOf("### Also changed upstream"))
@@ -128,75 +131,35 @@ test("what to fix comes first, once, and quiet changes are folded away", () => {
   assert.ok(body.indexOf("Titles") < body.indexOf("1 change with no effect here"))
   assert.ok(body.indexOf("1 change with no effect here") < body.indexOf("Unrelated"))
   assert.doesNotMatch(body, /@someone|#1\b/)
-  const failed = renderReport(findings, evidence, [{ name: "Types", ok: false }], context)
+  const failed = renderComment(findings, evidence, [{ name: "Types", ok: false }], context)
   assert.match(failed, /## ⛔ Pilot audit: do not merge yet\n\nA check failed/)
 })
 
-const audited = "c".repeat(40)
-const verdict = "<!-- DRIFT-VERDICT:BEGIN -->\nstatus\n<!-- DRIFT-VERDICT:END -->"
-
-test("the report sits below the status, is replaced by reruns, and ages with the branch", () => {
-  const first = placePilotReport(`${verdict}\n\n## What changed upstream`, audited, "## first", audited)!
-  assert.ok(first.startsWith(`${verdict}\n\n<!-- DRIFT-PILOT:BEGIN ${audited} -->\n## first\n`))
-  assert.ok(first.endsWith("<!-- DRIFT-PILOT:END -->\n\n## What changed upstream"))
-  const second = placePilotReport(first, audited, "## second", audited)!
-  assert.equal(second, first.replace("## first", "## second"))
-  // A blocker moves above the status, and back below it once outdated.
-  const blocked = placePilotReport(second, audited, "## ⛔ blocked", audited)!
-  assert.ok(blocked.startsWith(`<!-- DRIFT-PILOT:BEGIN ${audited} -->\n## ⛔ blocked\n`))
-  assert.ok(blocked.endsWith(`<!-- DRIFT-PILOT:END -->\n\n${verdict}\n\n## What changed upstream`))
-  assert.ok(carryPilotReport(blocked, blocked, "d".repeat(40)).startsWith(verdict))
-  // A rebuilt description keeps it; a moved branch collapses it, once.
-  assert.equal(carryPilotReport(`${verdict}\n\n## What changed upstream`, second, audited), second)
-  const moved = carryPilotReport(second, second, "d".repeat(40))
-  assert.match(moved, /<summary>Outdated pilot audit of ccccccc; the branch has changed since<\/summary>\n\n## second/)
-  assert.equal(carryPilotReport(moved, moved, "e".repeat(40)), moved)
-  assert.equal(carryPilotReport("no report", "none before", audited), "no report")
-})
-
-test("a full description gives up source evidence before the report, and never exceeds GitHub's limit", () => {
-  // As the drift workflow builds it: the evidence fills the description up to its own limit.
-  const pack = `--- AUDIT PACK ---\n${"x".repeat(80_000)}\n--- END AUDIT PACK ---`
-  const full = recordTask(renderBody("opencode", pack, ["drift/opencode.json"], [], audited), audited)
-  assert.ok(full.length > 60_000)
-  const fitted = placePilotReport(full, audited, "r".repeat(10_000), audited)!
-  assert.equal(fitted.length, 65_000)
-  assert.ok(fitted.includes("r".repeat(10_000)))
-  assert.match(
-    fitted,
-    /full output is in the workflow log\.\n```\n\n<\/details>\n<!-- copilot-task-requested:c{40} -->\n$/,
-  )
-  assert.equal(placePilotReport("y".repeat(64_000), audited, "r".repeat(5_000), audited), undefined)
-  assert.equal(carryPilotReport("y".repeat(64_000), fitted, audited), "y".repeat(64_000))
-})
-
-test("publishing writes the description and keeps one pointer comment", async (t) => {
-  const calls: { call: string; body?: string }[] = []
+test("reruns update the pilot's own comment instead of adding one", async (t) => {
+  const calls: string[] = []
   let comments: object[] = [{ id: 1, body: `${commentMarker} quoted`, user: { login: "someone" } }]
-  let description = verdict
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     const path = url.split("/repos/owner/repo/")[1]
-    const body = init.body ? JSON.parse(init.body as string).body : undefined
-    calls.push({ call: `${init.method} ${path}`, body })
+    calls.push(`${init.method} ${path}`)
     if (init.method !== "GET") return Response.json({ html_url: "url" })
-    return Response.json(path.startsWith("pulls/") ? { body: description, head: { sha: audited } } : comments)
+    return Response.json(path.startsWith("pulls/") ? { head: { sha: "c".repeat(40) } } : comments)
   })
-  await publishReport("owner/repo", 7, audited, "## ✅ Pilot audit: safe to merge\n\nWhy.")
+  await postComment("owner/repo", 7, "body")
   comments = [...comments, { id: 2, body: commentMarker, user: { login: "github-actions[bot]" } }]
-  description = "y".repeat(65_000)
-  await publishReport("owner/repo", 7, audited, "## ✅ Pilot audit: safe to merge\n\nWhy.")
-  const writes = calls.filter(({ call }) => !call.startsWith("GET"))
+  await postComment("owner/repo", 7, "body")
   assert.deepEqual(
-    writes.map(({ call }) => call),
-    ["PATCH pulls/7", "POST issues/7/comments", "PATCH issues/comments/2"],
+    calls.filter((call) => !call.startsWith("GET")),
+    ["POST issues/7/comments", "PATCH issues/comments/2"],
   )
-  assert.match(writes[0].body!, /## ✅ Pilot audit: safe to merge/)
-  assert.equal(
-    writes[1].body,
-    `${commentMarker}\n\n**✅ Pilot audit: safe to merge.** Details are in the PR description.`,
-  )
-  // Without room in the description, the comment carries the report.
-  assert.equal(writes[2].body, `${commentMarker}\n\n## ✅ Pilot audit: safe to merge\n\nWhy.`)
+})
+
+test("a pilot comment is collapsed once the branch moves on", () => {
+  const body = renderComment(findings, evidence, [], context)
+  assert.equal(agePilotComment(body, evidence.head), body)
+  const old = agePilotComment(body, "d".repeat(40))
+  assert.ok(old.startsWith(`${commentMarker}\n<!-- audited:${evidence.head} -->\n\n<details>\n<summary>⚠️ Outdated`))
+  assert.match(old, /of ccccccc: the branch has changed since<\/summary>\n\n## ✅ Pilot audit: safe to merge/)
+  assert.equal(agePilotComment(old, "e".repeat(40)), old)
 })
 
 test("checks a tree does not define are left out rather than failed", () => {

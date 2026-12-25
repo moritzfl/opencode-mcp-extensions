@@ -5,10 +5,9 @@ import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { promisify } from "node:util"
-import { placePilotReport, plainText, scopes, type Scope } from "./drift-pr.ts"
+import { agePilotComment, pilotMarker, plainText, scopes, type Scope } from "./drift-pr.ts"
 
 const exec = promisify(execFile)
-export const commentMarker = "<!-- drift-audit-pilot -->"
 
 const oid = /^[a-f0-9]{40}$/
 // Git's empty tree: a newly tracked source is compared against it.
@@ -258,8 +257,8 @@ const code = (value: string) => `\`${value.replace(/[`|\r\n]/g, "")}\``
 const urlPath = (value: string) => value.split("/").map(encodeURIComponent).join("/")
 const count = (amount: number, noun: string) => `${amount} ${noun}${amount === 1 ? "" : "s"}`
 
-/** What a reviewer reads: verdict, what to fix, what else changed, what was checked. */
-export function renderReport(
+/** The comment a reviewer reads: verdict, what to fix, what else changed, what was checked. */
+export function renderComment(
   findings: Findings,
   evidence: Evidence,
   results: readonly Result[],
@@ -330,6 +329,7 @@ export function renderReport(
     ].join("\n\n")
   })
   return [
+    `${pilotMarker}\n<!-- audited:${evidence.head} -->`,
     fixes.length ? "## ⛔ Pilot audit: do not merge yet" : "## ✅ Pilot audit: safe to merge",
     failed.length && findings.verdict === "merge"
       ? "A check failed, so this cannot be merged whatever the upstream changes mean."
@@ -341,7 +341,7 @@ export function renderReport(
         ]
       : []),
     ...(shown.length
-      ? [fixes.length ? "### Also changed upstream" : "### Effect on this plugin", table(shown), legend(shown)]
+      ? [fixes.length ? "### Also changed upstream" : "### What changed upstream", table(shown), legend(shown)]
       : []),
     ...(quiet.length ? [details(`${count(quiet.length, "change")} with no effect here`, table(quiet))] : []),
     `**Checked:** ${checked}`,
@@ -353,11 +353,8 @@ export function renderReport(
   ].join("\n\n")
 }
 
-/**
- * Put the report into the PR description and keep one comment that points to it.
- * A description without room for it gets the whole report as the comment instead.
- */
-export async function publishReport(repository: string, pr: number, auditedSha: string, report: string) {
+/** Create the pilot's comment on the PR, or update it, so reruns do not pile up. */
+export async function postComment(repository: string, pr: number, report: string) {
   const call = async (path: string, method = "GET", payload?: object) => {
     const response = await fetch(`https://api.github.com/repos/${repository}/${path}`, {
       method,
@@ -368,20 +365,16 @@ export async function publishReport(repository: string, pr: number, auditedSha: 
     if (!response.ok) throw new Error(`${method} ${path}: HTTP ${response.status}.`)
     return response.json()
   }
-  const current = (await call(`pulls/${pr}`)) as { body?: string | null; head: { sha: string } }
-  const description = placePilotReport(current.body ?? "", auditedSha, report, current.head.sha)
-  if (description) await call(`pulls/${pr}`, "PATCH", { body: description })
-  const headline = report.split("\n", 1)[0].replace(/^## /, "")
-  const body = [commentMarker, description ? `**${headline}.** Details are in the PR description.` : report].join(
-    "\n\n",
-  )
+  // The branch may have moved while the audit ran.
+  const { head } = (await call(`pulls/${pr}`)) as { head: { sha: string } }
+  const body = agePilotComment(report, head.sha)
   const comments = (await call(`issues/${pr}/comments?per_page=100`)) as {
     id: number
     body?: string
     user?: { login: string }
   }[]
   const previous = comments.find(
-    (comment) => comment.user?.login === "github-actions[bot]" && comment.body?.startsWith(commentMarker),
+    (comment) => comment.user?.login === "github-actions[bot]" && comment.body?.startsWith(pilotMarker),
   )
   const saved = previous
     ? await call(`issues/comments/${previous.id}`, "PATCH", { body })
@@ -438,16 +431,16 @@ async function main([command, ...rest]: string[]) {
     const problems = findingProblems(findings, evidence)
     if (problems.length) throw new Error(`The findings are not publishable:\n${problems.join("\n")}`)
     const repository = need("GITHUB_REPOSITORY")
-    const report = renderReport(findings, evidence, results, {
+    const body = renderComment(findings, evidence, results, {
       repository,
       runUrl: `${need("GITHUB_SERVER_URL")}/${repository}/actions/runs/${need("GITHUB_RUN_ID")}`,
       model: need("PILOT_MODEL"),
     })
-    await writeFile(outputFile, report + "\n")
-    console.log(report)
-    if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, report + "\n")
+    await writeFile(outputFile, body + "\n")
+    console.log(body)
+    if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, body + "\n")
     const pr = Number(process.env.PR_NUMBER)
-    if (pr && process.env.DRY_RUN !== "true") console.log(await publishReport(repository, pr, evidence.head, report))
+    if (pr && process.env.DRY_RUN !== "true") console.log(await postComment(repository, pr, body))
     return
   }
   throw new Error(
