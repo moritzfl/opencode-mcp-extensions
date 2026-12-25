@@ -141,6 +141,11 @@ test("the report sits below the status, is replaced by reruns, and ages with the
   assert.ok(first.endsWith("<!-- DRIFT-PILOT:END -->\n\n## What changed upstream"))
   const second = placePilotReport(first, audited, "## second", audited)!
   assert.equal(second, first.replace("## first", "## second"))
+  // A blocker moves above the status, and back below it once outdated.
+  const blocked = placePilotReport(second, audited, "## ⛔ blocked", audited)!
+  assert.ok(blocked.startsWith(`<!-- DRIFT-PILOT:BEGIN ${audited} -->\n## ⛔ blocked\n`))
+  assert.ok(blocked.endsWith(`<!-- DRIFT-PILOT:END -->\n\n${verdict}\n\n## What changed upstream`))
+  assert.ok(carryPilotReport(blocked, blocked, "d".repeat(40)).startsWith(verdict))
   // A rebuilt description keeps it; a moved branch collapses it, once.
   assert.equal(carryPilotReport(`${verdict}\n\n## What changed upstream`, second, audited), second)
   const moved = carryPilotReport(second, second, "d".repeat(40))

@@ -372,7 +372,7 @@ export function preserveReviewVerdict(body: string, previousBody: string, headSh
   return previous.includes(verdictHeadMarker(headSha)) ? replaceReviewVerdict(body, previous) : body
 }
 
-// The manual pilot audit's block: a second opinion below the verdict.
+// The manual pilot audit's block: a second opinion below the verdict, or above it while it blocks the merge.
 const pilotBlock = /<!-- DRIFT-PILOT:BEGIN ([a-f0-9]{40}) -->\r?\n([\s\S]*?)\r?\n<!-- DRIFT-PILOT:END -->/
 const outdatedPilot = "<details>\n<summary>Outdated pilot audit"
 const maxDescriptionLength = 65_000
@@ -398,11 +398,12 @@ export function placePilotReport(body: string, auditedSha: string, report: strin
     ? report
     : details(`Outdated pilot audit of ${auditedSha.slice(0, 7)}; the branch has changed since`, report)
   const block = `<!-- DRIFT-PILOT:BEGIN ${fullHeadSha(auditedSha)} -->\n${content}\n<!-- DRIFT-PILOT:END -->`
-  if (pilotBlock.test(body)) return fitDescription(body.replace(pilotBlock, () => block))
-  const verdict = body.indexOf(verdictEndMarker)
+  const rest = body.replace(new RegExp(`${pilotBlock.source}(?:\\r?\\n)*`), "")
+  // A blocker must not hide under a status that recommends merging.
+  const verdict = content.startsWith("## ⛔") ? -1 : rest.indexOf(verdictEndMarker)
   const at = verdict < 0 ? 0 : verdict + verdictEndMarker.length
-  const before = body.slice(0, at)
-  const after = body.slice(at).replace(/^\s+/, "")
+  const before = rest.slice(0, at)
+  const after = rest.slice(at).replace(/^\s+/, "")
   return fitDescription([before, block, after].filter(Boolean).join("\n\n"))
 }
 
