@@ -259,6 +259,100 @@ test("poll relay advances the cursor only after the last event of a batch", asyn
   assert.equal(status.lastEventName, "build")
 })
 
+test("poll relay skips events that do not match the subscribed type", async (t) => {
+  let polls = 0
+  const occurrence = (eventId: string, name: string, data: Record<string, unknown>) => ({
+    eventId,
+    name,
+    timestamp: new Date().toISOString(),
+    data,
+  })
+  const url = await http(t, (req, res) =>
+    mcp(req, res, (method) => {
+      if (method === "server/discover") return discovery(capabilities.extensions)
+      if (method === "events/list")
+        return {
+          events: [
+            {
+              name: "build",
+              delivery: ["poll"],
+              inputSchema: { type: "object" },
+              payloadSchema: {
+                type: "object",
+                required: ["id"],
+                properties: { id: { type: "string" } },
+              },
+            },
+          ],
+        }
+      if (method === "events/poll") {
+        polls++
+        return {
+          events: [
+            occurrence("wrong-name", "other", { id: "skip" }),
+            occurrence("wrong-payload", "build", { id: 1 }),
+            occurrence("valid", "build", { id: "ok" }),
+            occurrence("invalid-last", "build", { id: false }),
+          ],
+          cursor: "checkpoint",
+          truncated: false,
+          hasMore: false,
+          nextPollMs: 60000,
+        }
+      }
+    }),
+  )
+  const relay = await rawRelay(t, url)
+  relay.start(null)
+  const delivered: RelayFrame[] = []
+  let checkpoint: RelayFrame | undefined
+  while (!checkpoint) {
+    const frame = await relay.next()
+    if (frame.method === "notifications/events/event") delivered.push(frame)
+    if (frame.method === "notifications/events/heartbeat" && frame.params?.cursor === "checkpoint") checkpoint = frame
+  }
+  assert.deepEqual(
+    delivered.map((frame) => ({ eventId: frame.params?.eventId, cursor: frame.params?.cursor })),
+    [{ eventId: "valid", cursor: null }],
+  )
+  assert.equal(polls, 1)
+})
+
+test("poll relay immediately follows cursor progress but waits when a page makes none", async (t) => {
+  const positions: (string | null)[] = []
+  const url = await http(t, (req, res) =>
+    mcp(req, res, (method, params) => {
+      if (method === "server/discover") return discovery(capabilities.extensions)
+      if (method === "events/list")
+        return {
+          events: [
+            {
+              name: "build",
+              delivery: ["poll"],
+              inputSchema: { type: "object" },
+              payloadSchema: { type: "object" },
+            },
+          ],
+        }
+      if (method === "events/poll") {
+        positions.push(params.cursor)
+        return {
+          events: [],
+          cursor: "advanced",
+          truncated: false,
+          hasMore: true,
+          nextPollMs: 60000,
+        }
+      }
+    }),
+  )
+  const relay = await rawRelay(t, url)
+  relay.start(null)
+  await until(() => positions.length >= 2)
+  await delay(100)
+  assert.deepEqual(positions, [null, "advanced"])
+})
+
 test("poll relay resumes mid-batch without skipping across truncated and empty batches", async (t) => {
   const positions: (string | null)[] = []
   let batches = 0
