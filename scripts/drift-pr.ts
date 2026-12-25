@@ -111,7 +111,7 @@ function details(summary: string, content: string) {
 }
 
 /** Render commit text as prose: no markup, mentions, or issue links from untrusted sources. */
-function plainText(value: string, limit = 160) {
+export function plainText(value: string, limit = 160) {
   const clean = value
     .replace(/[\u0000-\u001f\u007f]+/g, " ")
     .replace(/\s+/g, " ")
