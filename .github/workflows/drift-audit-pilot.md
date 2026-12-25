@@ -1,5 +1,5 @@
 ---
-# Pilot next to the Copilot cloud agent audit: manual, the agent cannot write, one comment that reruns update.
+# Pilot next to the Copilot cloud agent audit: manual, the agent cannot write, reruns replace the earlier report.
 # Recompile with `gh aw compile`.
 on:
   workflow_dispatch:
@@ -10,11 +10,11 @@ on:
         type: string
       replay:
         description:
-          "Instead of a PR: <base-sha>..<head-sha> of this repository, optionally followed by :spec (never comments)"
+          "Instead of a PR: <base-sha>..<head-sha> of this repository, optionally followed by :spec (never publishes)"
         required: false
         type: string
       dry_run:
-        description: Only show the comment in the run log and summary
+        description: Only show the report in the run log and summary
         required: false
         default: false
         type: boolean

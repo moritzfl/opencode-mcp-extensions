@@ -372,6 +372,46 @@ export function preserveReviewVerdict(body: string, previousBody: string, headSh
   return previous.includes(verdictHeadMarker(headSha)) ? replaceReviewVerdict(body, previous) : body
 }
 
+// The manual pilot audit's block: a second opinion below the verdict.
+const pilotBlock = /<!-- DRIFT-PILOT:BEGIN ([a-f0-9]{40}) -->\r?\n([\s\S]*?)\r?\n<!-- DRIFT-PILOT:END -->/
+const outdatedPilot = "<details>\n<summary>Outdated pilot audit"
+const maxDescriptionLength = 65_000
+
+/** GitHub caps descriptions; the source evidence at the end is the part that can give way. */
+function fitDescription(body: string) {
+  const excess = body.length - maxDescriptionLength
+  if (excess <= 0) return body
+  const start = body.indexOf("<summary>Source evidence used for the audit")
+  const end = body.lastIndexOf("\n```", body.lastIndexOf("</details>"))
+  const note = "\n... truncated; full output is in the workflow log."
+  const keep = end - excess - note.length
+  return start < 0 || keep < start + 200 ? undefined : body.slice(0, keep) + note + body.slice(end)
+}
+
+/**
+ * Add or replace the pilot report, collapsed as outdated once the branch moved past the audited commit.
+ * Returns undefined when the description has no room for it.
+ */
+export function placePilotReport(body: string, auditedSha: string, report: string, headSha: string) {
+  const current = auditedSha === headSha || report.replaceAll("\r\n", "\n").startsWith(outdatedPilot)
+  const content = current
+    ? report
+    : details(`Outdated pilot audit of ${auditedSha.slice(0, 7)}; the branch has changed since`, report)
+  const block = `<!-- DRIFT-PILOT:BEGIN ${fullHeadSha(auditedSha)} -->\n${content}\n<!-- DRIFT-PILOT:END -->`
+  if (pilotBlock.test(body)) return fitDescription(body.replace(pilotBlock, () => block))
+  const verdict = body.indexOf(verdictEndMarker)
+  const at = verdict < 0 ? 0 : verdict + verdictEndMarker.length
+  const before = body.slice(0, at)
+  const after = body.slice(at).replace(/^\s+/, "")
+  return fitDescription([before, block, after].filter(Boolean).join("\n\n"))
+}
+
+/** Keep the pilot report of the previous description, if there is one and it still fits. */
+export function carryPilotReport(body: string, previousBody: string, headSha: string) {
+  const [, auditedSha, report] = pilotBlock.exec(previousBody) ?? []
+  return (auditedSha && placePilotReport(body, auditedSha, report, headSha)) || body
+}
+
 export function renderResultComment(
   copilot: Check | undefined,
   checks: readonly Check[],
@@ -730,10 +770,8 @@ async function main(args: string[]) {
     ])
     const checks: Check[] = JSON.parse(checksText).check_runs
     const copilot = checks.filter((check) => check.name === "copilot").sort((a, b) => b.id - a.id)[0]
-    await writeFile(
-      bodyFile,
-      replaceReviewVerdict(body, renderReviewVerdict(selected, files, headSha, copilot, checks, findings)),
-    )
+    const updated = replaceReviewVerdict(body, renderReviewVerdict(selected, files, headSha, copilot, checks, findings))
+    await writeFile(bodyFile, carryPilotReport(updated, updated, headSha))
     if (copilot ? copilot.status === "completed" : findings.length) {
       await writeFile(commentFile, renderResultComment(copilot, checks, findings))
     }
@@ -764,7 +802,8 @@ async function main(args: string[]) {
   if (command === "preserve" && rest.length === 3) {
     const [bodyFile, previousBodyFile, headSha] = rest
     const [body, previousBody] = await Promise.all([readFile(bodyFile, "utf8"), readFile(previousBodyFile, "utf8")])
-    await writeFile(bodyFile, preserveReviewVerdict(preserveTaskMarker(body, previousBody), previousBody, headSha))
+    const preserved = preserveReviewVerdict(preserveTaskMarker(body, previousBody), previousBody, headSha)
+    await writeFile(bodyFile, carryPilotReport(preserved, previousBody, headSha))
     return
   }
   if (command === "task-payload" && rest.length === 4) {
