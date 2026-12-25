@@ -10,7 +10,7 @@ import {
   type Findings,
   publishReport,
 } from "../scripts/drift-pilot.ts"
-import { carryPilotReport, placePilotReport } from "../scripts/drift-pr.ts"
+import { carryPilotReport, placePilotReport, recordTask, renderBody } from "../scripts/drift-pr.ts"
 
 const before = "a".repeat(40)
 const after = "b".repeat(40)
@@ -150,14 +150,16 @@ test("the report sits below the status, is replaced by reruns, and ages with the
 })
 
 test("a full description gives up source evidence before the report, and never exceeds GitHub's limit", () => {
-  const evidenceBlock = (size: number) =>
-    `${verdict}\n\n<details>\n<summary>Source evidence used for the audit</summary>\n\n\`\`\`text\n${"x".repeat(size)}\n\`\`\`\n\n</details>\n<!-- marker -->\n`
-  const fitted = placePilotReport(evidenceBlock(64_000), audited, "r".repeat(5_000), audited)!
+  // As the drift workflow builds it: the evidence fills the description up to its own limit.
+  const pack = `--- AUDIT PACK ---\n${"x".repeat(80_000)}\n--- END AUDIT PACK ---`
+  const full = recordTask(renderBody("opencode", pack, ["drift/opencode.json"], [], audited), audited)
+  assert.ok(full.length > 60_000)
+  const fitted = placePilotReport(full, audited, "r".repeat(10_000), audited)!
   assert.equal(fitted.length, 65_000)
-  assert.ok(fitted.includes("r".repeat(5_000)))
+  assert.ok(fitted.includes("r".repeat(10_000)))
   assert.match(
     fitted,
-    /x\n\.\.\. truncated; full output is in the workflow log\.\n```\n\n<\/details>\n<!-- marker -->\n$/,
+    /full output is in the workflow log\.\n```\n\n<\/details>\n<!-- copilot-task-requested:c{40} -->\n$/,
   )
   assert.equal(placePilotReport("y".repeat(64_000), audited, "r".repeat(5_000), audited), undefined)
   assert.equal(carryPilotReport("y".repeat(64_000), fitted, audited), "y".repeat(64_000))
