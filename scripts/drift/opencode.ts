@@ -161,7 +161,7 @@ export async function openCodeAudit(previous: Snapshot, current: Snapshot): Prom
   } else sections.push("## Desktop artifact evidence", "Desktop AppImage feed: unavailable (no stable release ref).")
   sections.push(
     "If no checksummed Desktop target is available, inspect relevant source/contract plus native CLI; report Desktop as not fully verified and do not demand a nonexistent build.",
-    "If a target exists, an agent may run `TEST_OPENCODE_VERSION=<version> TEST_OPENCODE_DESKTOP=<path> bun run smoke:desktop`; this audit does not download the artifact.",
+    "If a target exists, run `TEST_DESKTOP_SMOKE_SOFTWARE=1 TEST_OPENCODE_VERSION=<version> bun run smoke:desktop`; Copilot's setup steps download it beforehand.",
   )
   for (const name of ["OpenCode release", "OpenCode development"]) {
     const before = previous.sources[name]

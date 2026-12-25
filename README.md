@@ -352,7 +352,8 @@ TEST_OPENCODE="$(command -v opencode)" bun run test
 On Linux x64 or arm64, `bun run smoke:desktop` verifies the feed-pinned AppImage's size and SHA-256, then opens the
 Tasks panel in native Desktop and checks its log, element tree, accessibility tree, and PNG. Set `TEST_OPENCODE_DESKTOP`
 to reuse an existing AppImage, or `TEST_DESKTOP_SMOKE_KEEP=1` to retain capture evidence. macOS verification uses the
-same flags against a checksum-verified, read-only mounted DMG.
+same flags against a checksum-verified, read-only mounted DMG. `bun run smoke:desktop --fetch` only downloads the
+AppImage; Copilot's setup steps use it, because its firewall blocks the download during a drift audit.
 
 ### Release verification
 

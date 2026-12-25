@@ -1,10 +1,10 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { createHash } from "node:crypto"
-import { createReadStream, createWriteStream } from "node:fs"
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
+import { createReadStream, createWriteStream, existsSync } from "node:fs"
+import { chmod, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
+import { homedir, tmpdir } from "node:os"
+import { dirname, join, resolve } from "node:path"
 import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
 import type { ReadableStream } from "node:stream/web"
@@ -17,6 +17,9 @@ const targetName = process.arch === "x64" ? "linux-x64-appimage" : "linux-arm64-
 const pkg = JSON.parse(await readFile("package.json", "utf8"))
 const hostVersion = process.env.TEST_OPENCODE_VERSION ?? pkg.devDependencies["@opencode/plugin"]
 const packageVersion = pkg.version
+// `--fetch` only downloads, for environments that lose network access before the test runs.
+const fetchOnly = process.argv.includes("--fetch")
+const cached = join(homedir(), ".cache", "opencode-mcp-desktop", `${hostVersion}-${targetName}.AppImage`)
 const root = await mkdtemp(join(tmpdir(), "opencode-mcp-desktop-"))
 const out = join(root, "out")
 for (const directory of [
@@ -36,12 +39,15 @@ await chmod(join(root, "runtime"), 0o700)
 async function download(): Promise<string> {
   const existing = process.env.TEST_OPENCODE_DESKTOP
   if (existing) return resolve(existing)
+  // Only verified downloads are moved into the cache.
+  if (existsSync(cached)) return cached
   const response = await fetch("https://opencode.ai/update/api/latest/desktop/opencode/")
   if (!response.ok) throw new Error(`Desktop update feed: HTTP ${response.status}`)
   const feed = (await response.json()) as any
   const target = desktopTarget(feed, hostVersion, targetName)
   if (!target) throw new Error(`No checksummed ${targetName} AppImage for OpenCode ${hostVersion}`)
-  const file = join(root, "opencode-desktop.AppImage")
+  const file = fetchOnly ? `${cached}.part` : join(root, "opencode-desktop.AppImage")
+  await mkdir(dirname(file), { recursive: true })
   const artifact = await fetch(target.url)
   if (!artifact.ok || !artifact.body) throw new Error(`AppImage download: HTTP ${artifact.status}`)
   await pipeline(Readable.fromWeb(artifact.body as ReadableStream), createWriteStream(file))
@@ -52,7 +58,15 @@ async function download(): Promise<string> {
   for await (const chunk of createReadStream(file)) digest.update(chunk)
   assert.equal(digest.digest("hex"), target.sha256, "AppImage SHA-256 mismatch")
   await chmod(file, 0o755)
-  return file
+  if (!fetchOnly) return file
+  await rename(file, cached)
+  return cached
+}
+
+if (fetchOnly) {
+  console.log(await download())
+  await rm(root, { recursive: true, force: true })
+  process.exit(0)
 }
 
 let succeeded = false
