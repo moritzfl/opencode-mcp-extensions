@@ -4,7 +4,7 @@
     "MCP": {
       "repo": "modelcontextprotocol/modelcontextprotocol",
       "ref": "main",
-      "commit": "f440e1ea5997b8d47a736435652f99ccb7b5eeed",
+      "commit": "aa5ff743903c20d5e6af50f16eeb0418705ea063",
       "facts": {
         "extension: Enterprise-Managed Authorization": "Stable | modelcontextprotocol/ext-auth | /extensions/auth/enterprise-managed-authorization",
         "extension: Events": "Beta, destination not yet stated | modelcontextprotocol/ext-events | /extensions/events/overview",
@@ -41,18 +41,18 @@
         "docs/specification/2025-03-26": "37e744de88b465328c63828f10aec4501ac3e983",
         "docs/specification/2025-06-18": "e9d0adbbe2b00aaa937fbcb0d166df189f163b0e",
         "docs/specification/2025-11-25": "b82b6185f48b2a6d12d63ac599ae76cc22bb4ada",
-        "docs/specification/2026-07-28": "0fb2db4131546a84d69cdbbd22444a1425ee0d8b",
+        "docs/specification/2026-07-28": "f3a0d22e5fb56c513243f5c40f75aa6c103b5087",
         "schema/2024-11-05": "15f773f46c8e6fe210f9ea56dc21781b95f67216",
         "schema/2025-03-26": "a82ccceed3e3c22275a6af945fb622b834daecec",
         "schema/2025-06-18": "ae405e1d20a1f6887f1c165e834034b47d8ac6d5",
         "schema/2025-11-25": "4c2eafd77c3fec2ed45654201499c5f7aa081ae7",
-        "schema/2026-07-28": "e8d9e8ec5cb6f5f5d08b0d9ffaa6fa6b02555e32"
+        "schema/2026-07-28": "f9117d28b594d5feda4a6e29865879d69b302cbc"
       }
     },
     "ext-apps": {
       "repo": "modelcontextprotocol/ext-apps",
       "ref": "main",
-      "commit": "ceb8dba531b4b381f9167b850ee30c221c806e8f",
+      "commit": "28501ce9f6db6f3adf170915ebdbb2dac6915da3",
       "facts": {
         "method: initialize": "published",
         "method: tools/call": "published",
@@ -124,7 +124,7 @@
     "ext-skills": {
       "repo": "modelcontextprotocol/ext-skills",
       "ref": "main",
-      "commit": "c040fe23ec084fbb540390f994a50c8c75e72f7b",
+      "commit": "1556add740cef9fb4322ee084f6ecaa4574fdece",
       "facts": {
         "method: resources/directory/read": "published",
         "method: resources/read": "published",
