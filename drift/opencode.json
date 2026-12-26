@@ -4,7 +4,7 @@
     "OpenCode development": {
       "repo": "anomalyco/opencode",
       "ref": "dev",
-      "commit": "2b6fbdf18b0f65b3a5026aebc717a3bf419064fa",
+      "commit": "d31628b0d7cfbd9cb68dad2ad7cdec9c70736371",
       "facts": {
         "MCP dependency: @modelcontextprotocol/client": "2.4.0",
         "MCP dependency: @modelcontextprotocol/core": "2.4.0",
@@ -38,13 +38,13 @@
         "source reference: ui/open-link": "packages/desktop/features/mcp-apps/src/bridge.rs",
         "source reference: ui/request-display-mode": "packages/desktop/features/mcp-apps/src/bridge.rs",
         "source reference: ui/resource-teardown": "packages/desktop/features/mcp-apps/src/lifecycle.rs",
-        "source reference: ui/resourceUri": "packages/core/src/tool/mcp.ts",
+        "source reference: ui/resourceUri": "packages/core/src/mcp/client.ts, packages/core/src/tool/mcp.ts",
         "source reference: ui/update-model-context": "packages/desktop/features/mcp-apps/src/bridge.rs",
         "source reference: urn:ietf:params:oauth:grant-type:jwt-bearer": "packages/ai-rs/crates/opencode-ai/src/auth/google_adc.rs"
       },
       "files": {
         "packages/core/src/flag/resolve.ts": "c739491b61b818e078b6107f445cc1b08f34ebbf",
-        "packages/core/src/mcp/client.ts": "740a7244bbf141781163146558cf0c0e60e62d5f",
+        "packages/core/src/mcp/client.ts": "3cde84b785ac02b1df701dda6ff713cf30461dd9",
         "packages/core/src/mcp/connection.ts": "4888bf1b6670816a6685d59d7edd6873311e336b",
         "packages/core/src/mcp/errors.ts": "e093e37d0037ccd81230cc8d1ba638fb0b0f8c4c",
         "packages/core/src/mcp/event-stream.ts": "b1bf84b90d4fc1d11e1fe3c377f281132822fa12",
