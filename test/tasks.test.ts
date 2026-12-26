@@ -576,6 +576,7 @@ test("expiry notification survives save/remove failure and restart without resen
 test("native task forms preserve server labels, scope replies to the session, and send each answer once", async (t) => {
   const responses: unknown[] = []
   let nextQuestion = false
+  let nextUrl = false
   const base = {
     taskId: "native-1",
     createdAt: new Date().toISOString(),
@@ -619,6 +620,18 @@ test("native task forms preserve server labels, scope replies to the session, an
                     params: {
                       message: "Proceed with the selected meaning?",
                       requestedSchema: { type: "object", properties: {} },
+                    },
+                  },
+                }
+              : {}),
+            ...(nextUrl
+              ? {
+                  visit: {
+                    method: "elicitation/create",
+                    params: {
+                      mode: "url",
+                      message: "Open the selected meaning page?",
+                      url: "https://example.com/meaning",
                     },
                   },
                 }
@@ -697,6 +710,27 @@ test("native task forms preserve server labels, scope replies to the session, an
     ["Proceed with the selected meaning?"],
   )
   assert.doesNotMatch(await restored.run("mcp_task_status", { handle }, sessionID), /Which Python/)
+
+  const approval = (await readPending()).forms[0]
+  await restored.rpc("reply", {
+    sessionID,
+    handle,
+    formID: approval.form.id,
+    answer: { confirm: "confirm" },
+  })
+  assert.deepEqual(responses.at(-1), { confirm: { action: "accept", content: {} } })
+
+  nextUrl = true
+  await until(async () => (await readPending()).forms.length > 0)
+  const visit = (await readPending()).forms[0]
+  assert.equal(visit.form.metadata?.message, "Open the selected meaning page?")
+  await restored.rpc("reply", {
+    sessionID,
+    handle,
+    formID: visit.form.id,
+    answer: { opened: true },
+  })
+  assert.deepEqual(responses.at(-1), { visit: { action: "accept" } })
 })
 
 test("short task questions preserve booleans and leave larger or mixed forms to the native form", () => {
