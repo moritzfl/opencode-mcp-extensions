@@ -125,7 +125,10 @@ const implementation = {
         const reply = ElicitResultV2Schema.parse(
           answer === undefined
             ? { action: "cancel" }
-            : { action: "accept", ...(prompt.acknowledgement ? {} : { content: answer }) },
+            : {
+                action: "accept",
+                ...(prompt.urlMode ? {} : { content: prompt.approvalOnly ? {} : answer }),
+              },
         )
         await respond(await check(handle, { sessionID }), prompt.key, reply, formID)
         return {}

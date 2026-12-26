@@ -58,12 +58,13 @@ function field(key: string, property: PrimitiveSchemaDefinition, required: boole
 
 export function taskForm(task: { handle: string; server: string }, key: string, params: ElicitRequestV2["params"]) {
   let fields: TaskForm["fields"]
-  let acknowledgement = false
+  let urlMode = false
+  let approvalOnly = false
   if (params.mode === "url") {
     const url = URL.parse(params.url)
     if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password) return
     fields = [{ key: "opened", type: "external", url: url.href }]
-    acknowledgement = true
+    urlMode = true
   } else {
     const schema = specTypeSchemas.ElicitRequestFormParams["~standard"].validate(params)
     if (schema.issues) return
@@ -71,7 +72,7 @@ export function taskForm(task: { handle: string; server: string }, key: string, 
     const [first, ...rest] = Object.entries(requested.properties).map(([name, property]) =>
       field(name, property, requested.required?.includes(name) ?? false),
     )
-    acknowledgement = !first
+    approvalOnly = !first
     fields = first
       ? [first, ...rest]
       : [
@@ -92,5 +93,5 @@ export function taskForm(task: { handle: string; server: string }, key: string, 
     metadata: { kind: "mcp-elicitation", source: FORM_SOURCE, task: task.handle, message: params.message },
     fields,
   }
-  return { form, key, acknowledgement }
+  return { form, key, urlMode, approvalOnly }
 }
