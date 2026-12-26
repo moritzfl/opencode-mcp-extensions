@@ -1,0 +1,235 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="1350" viewBox="0 0 1800 1350"
+     role="img" aria-labelledby="title description">
+  <title id="title">Agentic drift review for MCP extensions</title>
+  <desc id="description">GitHub Actions compares published MCP specifications and OpenCode sources with the
+    recorded references. A change opens or updates a draft pull request. A sandboxed agent audits the latest
+    commit after each push. A separate job validates the findings and updates one comment and the commit status. A clean
+    audit requests review. Otherwise, a fix agent can propose up to two patches. A bot pushes permitted
+    changes to the same branch for a fresh audit. Unresolved drafts go to a maintainer. Nothing auto-merges.</desc>
+  <defs>
+    <style>
+      text { font-family: Inter, -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif; fill: #0f172a }
+      .title { font-size: 41px; font-weight: 800; letter-spacing: -1px }
+      .subtitle { font-size: 22px; font-weight: 500; fill: #475569 }
+      .zone { stroke-width: 2; stroke-dasharray: 8 6 }
+      .zone-name { font-size: 17px; font-weight: 800; letter-spacing: 1.4px; fill: currentColor; text-anchor: middle }
+      .note { font-size: 19px; font-weight: 600; fill: currentColor }
+      .heading { font-size: 26px; font-weight: 800; letter-spacing: -.4px }
+      .body { font-size: 21px; font-weight: 500; fill: #23324a }
+      .number { font-size: 19px; font-weight: 800; fill: currentColor; text-anchor: middle }
+      .chip { font-family: "JetBrains Mono", SFMono-Regular, Menlo, monospace; font-size: 17px; font-weight: 600; fill: currentColor }
+      .icon { color: white; stroke: currentColor; stroke-width: 2.1; fill: none; stroke-linecap: round; stroke-linejoin: round }
+      .edge { stroke: #475569; stroke-width: 3.4; fill: none; stroke-linejoin: round; marker-end: url(#arrow) }
+      .handoff { stroke-dasharray: 9 7 }
+      .label { font-size: 19px; font-weight: 700; fill: #334155; text-anchor: middle }
+      .condition { fill: white; stroke: #cbd5e1; stroke-width: 1.3 }
+      .blue { color: #1d4ed8; fill: #dcebff; stroke: #60a5fa }
+      .indigo { color: #4338ca; fill: #e0e7ff; stroke: #818cf8 }
+      .teal { color: #0f766e; fill: #ccfbf1; stroke: #2dd4bf }
+    </style>
+    <filter id="shadow" x="-6%" y="-8%" width="112%" height="120%">
+      <feDropShadow dx="0" dy="4" stdDeviation="5" flood-color="#0f172a" flood-opacity=".06"/>
+    </filter>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5.6" markerHeight="5.6" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#475569"/>
+    </marker>
+    <!-- Each card inherits its zone's band, outline and icon color. -->
+    <g id="card">
+      <rect width="448" height="232" rx="16" stroke-width="2" fill="white" filter="url(#shadow)"/>
+      <path d="M1 17 Q1 1 17 1 H431 Q447 1 447 17 V62 H1Z" stroke="none"/>
+      <path d="M1 62 H447" stroke-width="1.5"/>
+      <circle cx="35" cy="31" r="20" fill="currentColor" stroke="none"/>
+      <g fill="currentColor" stroke="none">
+        <circle cx="26" cy="92" r="3.7"/>
+        <circle cx="26" cy="126" r="3.7"/>
+        <circle cx="26" cy="160" r="3.7"/>
+      </g>
+      <rect x="18" y="183" width="412" height="33" rx="8" fill-opacity=".52"/>
+    </g>
+    <circle id="step" cx="413" cy="31" r="17" stroke-width="1.4" fill="white"/>
+    <symbol id="compare" viewBox="0 0 24 24">
+      <path d="M3 7h17l-4-4M21 17H4l4 4"/><circle cx="4" cy="7" r="1.5"/><circle cx="20" cy="17" r="1.5"/>
+    </symbol>
+    <symbol id="pr" viewBox="0 0 24 24">
+      <circle cx="5" cy="5" r="2.5"/><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="19" r="2.5"/>
+      <path d="M5 8v8M19 16V9q0-4-4-4h-4m3-3-3 3 3 3"/>
+    </symbol>
+    <symbol id="evidence" viewBox="0 0 24 24">
+      <rect x="5" y="4" width="14" height="17" rx="2"/><rect x="9" y="2" width="6" height="4" rx="1"/>
+      <path d="M9 11h6m-6 5h4"/>
+    </symbol>
+    <symbol id="audit" viewBox="0 0 24 24">
+      <circle cx="10" cy="10" r="7.5"/><path d="m16 16 6 6M7 10l2 2 4-4"/>
+    </symbol>
+    <symbol id="publish" viewBox="0 0 24 24">
+      <path d="M3 5q0-2 2-2h14q2 0 2 2v10q0 2-2 2H9l-6 4ZM7 8h10M7 12h6"/>
+    </symbol>
+    <symbol id="fix" viewBox="0 0 24 24">
+      <path d="M21 7a6 6 0 0 1-7.9 6.7l-7 7a2.1 2.1 0 0 1-3-3l7-7A6 6 0 0 1 17 3l-4 4 4 4Z"/>
+    </symbol>
+    <symbol id="push" viewBox="0 0 24 24">
+      <path d="M12 16V3m-6 6 6-6 6 6M3 15v4q0 2 2 2h14q2 0 2-2v-4"/>
+    </symbol>
+    <symbol id="pass" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+    <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="3.5"/></symbol>
+  </defs>
+
+  <rect width="1800" height="1350" fill="#f4f6fa"/>
+  <text class="title" x="56" y="59">Agentic drift review</text>
+  <text class="subtitle" x="56" y="96">MCP extensions for OpenCode · Each push to a drift PR triggers a fresh audit. Maintainers decide what to merge.</text>
+  <path class="edge" d="M1262 54h52"/>
+  <text class="body" x="1328" y="61">Automatic</text>
+  <path class="edge handoff" d="M1470 54h52"/>
+  <text class="body" x="1536" y="61">Maintainer review</text>
+
+  <!-- The top row starts on a schedule or by manual dispatch. -->
+  <rect class="zone" x="40" y="132" width="1656" height="322" rx="22" fill="#eff6ff" stroke="#60a5fa"/>
+  <rect class="zone" x="40" y="514" width="496" height="654" rx="22" fill="#ecfeff" stroke="#2dd4bf"/>
+  <rect class="zone" x="620" y="514" width="496" height="654" rx="22" fill="#eff6ff" stroke="#60a5fa"/>
+  <rect class="zone" x="1200" y="514" width="496" height="654" rx="22" fill="#eceffe" stroke="#818cf8"/>
+  <g color="#1d4ed8">
+    <rect x="64" y="148" width="206" height="34" rx="17" fill="white" stroke="#60a5fa"/>
+    <text class="zone-name" x="167" y="171">GITHUB ACTIONS</text>
+    <text class="note" x="292" y="171">Upstream check: daily at 05:17 UTC or on demand</text>
+    <text class="note" text-anchor="end" x="1672" y="171">Look for missing audits after workflow runs and every 30 minutes</text>
+    <rect x="644" y="530" width="198" height="34" rx="17" fill="white" stroke="#60a5fa"/>
+    <text class="zone-name" x="743" y="553">TRUSTED JOBS</text>
+    <text class="note" text-anchor="end" x="1092" y="553">Write access</text>
+  </g>
+  <g color="#4338ca">
+    <rect x="1224" y="530" width="232" height="34" rx="17" fill="white" stroke="#818cf8"/>
+    <text class="zone-name" x="1340" y="553">AGENT SANDBOXES</text>
+    <text class="note" text-anchor="end" x="1672" y="553">Codex CLI</text>
+  </g>
+  <g color="#0f766e">
+    <rect x="64" y="530" width="186" height="34" rx="17" fill="white" stroke="#2dd4bf"/>
+    <text class="zone-name" x="157" y="553">MAINTAINER</text>
+    <text class="note" text-anchor="end" x="512" y="553">Final decision</text>
+  </g>
+
+  <g transform="translate(64 198)" color="#1d4ed8">
+    <use href="#card" class="blue"/><use href="#step" class="blue"/>
+    <use href="#compare" class="icon" x="22" y="18" width="26" height="26"/>
+    <text class="heading" x="68" y="40">Check upstream</text>
+    <text class="number" x="413" y="38">1</text>
+    <text class="body" x="42" y="99">Compare published MCP specs.</text>
+    <text class="body" x="42" y="133">Check OpenCode stable and dev.</text>
+    <text class="body" x="42" y="167">Stop if the reference still matches.</text>
+    <text class="chip" x="32" y="206">drift.yml</text>
+  </g>
+  <g transform="translate(644 198)" color="#1d4ed8">
+    <use href="#card" class="blue"/><use href="#step" class="blue"/>
+    <use href="#pr" class="icon" x="22" y="18" width="26" height="26"/>
+    <text class="heading" x="68" y="40">Open or update a draft</text>
+    <text class="number" x="413" y="38">2</text>
+    <text class="body" x="42" y="99">Update only the drift reference.</text>
+    <text class="body" x="42" y="133">Recheck before pushing.</text>
+    <text class="body" x="42" y="167">Classify the PR diff and run CI.</text>
+    <text class="chip" x="32" y="206">drift/{spec,opencode}.json</text>
+  </g>
+  <g transform="translate(1224 198)" color="#1d4ed8">
+    <use href="#card" class="blue"/><use href="#step" class="blue"/>
+    <use href="#evidence" class="icon" x="22" y="18" width="26" height="26"/>
+    <text class="heading" x="68" y="40">Prepare the audit</text>
+    <text class="number" x="413" y="38">3</text>
+    <text class="body" x="42" y="99">Find PR heads missing an audit.</text>
+    <text class="body" x="42" y="133">Collect upstream source and diffs.</text>
+    <text class="body" x="42" y="167">Save test and Desktop results.</text>
+    <text class="chip" x="32" y="206">drift-agent.yml → drift-audit.md</text>
+  </g>
+
+  <!-- The audit can report findings. Publication uses the original evidence. -->
+  <g transform="translate(1224 578)" color="#4338ca">
+    <use href="#card" class="indigo"/><use href="#step" class="indigo"/>
+    <use href="#audit" class="icon" x="22" y="18" width="26" height="26"/>
+    <text class="heading" x="68" y="40">Audit the changes</text>
+    <text class="number" x="413" y="38">4</text>
+    <text class="body" x="42" y="99">Test the plugin against upstream.</text>
+    <text class="body" x="42" y="133">Cite all changed files in scope.</text>
+    <text class="body" x="42" y="167">The agent cannot edit the PR.</text>
+    <text class="chip" x="32" y="206">out → findings.json</text>
+  </g>
+  <g transform="translate(644 578)" color="#1d4ed8">
+    <use href="#card" class="blue"/><use href="#step" class="blue"/>
+    <use href="#publish" class="icon" x="22" y="18" width="26" height="26"/>
+    <text class="heading" x="68" y="40">Publish the verdict</text>
+    <text class="number" x="413" y="38">5</text>
+    <text class="body" x="42" y="99">Check for threats. Verify citations.</text>
+    <text class="body" x="42" y="133">Treat failed checks as blockers.</text>
+    <text class="body" x="42" y="167">Update one audit comment per PR.</text>
+    <text class="chip" x="32" y="206">commit status → drift-audit</text>
+  </g>
+  <g transform="translate(1224 912)" color="#4338ca">
+    <use href="#card" class="indigo"/><use href="#step" class="indigo"/>
+    <use href="#fix" class="icon" x="22" y="18" width="26" height="26"/>
+    <text class="heading" x="68" y="40">Fix the blockers</text>
+    <text class="number" x="413" y="38">6</text>
+    <text class="body" x="42" y="99">Verify each reported problem.</text>
+    <text class="body" x="42" y="133">Patch locally and add a test.</text>
+    <text class="body" x="42" y="167">Run checks before proposing a fix.</text>
+    <text class="chip" x="32" y="206">drift-fix.md</text>
+  </g>
+  <g transform="translate(644 912)" color="#1d4ed8">
+    <use href="#card" class="blue"/><use href="#step" class="blue"/>
+    <use href="#push" class="icon" x="22" y="18" width="26" height="26"/>
+    <text class="heading" x="68" y="40">Push as the bot</text>
+    <text class="number" x="413" y="38">7</text>
+    <text class="body" x="42" y="99">Screen the proposed patch.</text>
+    <text class="body" x="42" y="133">Enforce the allowed file paths.</text>
+    <text class="body" x="42" y="167">Push to the same PR branch.</text>
+    <text class="chip" x="32" y="206">src/  test/  docs/  README.md</text>
+  </g>
+
+  <!-- Both exits request review; only the clean path lifts draft status. -->
+  <g transform="translate(64 578)" color="#0f766e">
+    <use href="#card" class="teal"/>
+    <use href="#pass" class="icon" x="22" y="18" width="26" height="26"/>
+    <text class="heading" x="68" y="40">Ready for review</text>
+    <text class="body" x="42" y="99">Checks pass. No blockers remain.</text>
+    <text class="body" x="42" y="133">The bot marks the PR ready.</text>
+    <text class="body" x="42" y="167">Review and merge if satisfied.</text>
+    <text class="chip" x="32" y="206">drift-audit → success</text>
+  </g>
+  <g transform="translate(64 912)" color="#0f766e">
+    <use href="#card" class="teal"/>
+    <use href="#pause" class="icon" x="22" y="18" width="26" height="26"/>
+    <text class="heading" x="68" y="40">Still a draft</text>
+    <text class="body" x="42" y="99">The bot requests maintainer help.</text>
+    <text class="body" x="42" y="133">Inspect the blockers or failed run.</text>
+    <text class="body" x="42" y="167">Push a manual fix or close the PR.</text>
+    <text class="chip" x="32" y="206">drift-audit → failure or error</text>
+  </g>
+
+  <!-- Payloads and decisions. The outer loop always re-enters at the new head. -->
+  <path class="edge" d="M512 314H642"/>
+  <text class="label" x="578" y="300">Drift</text>
+  <path class="edge" d="M1092 314H1222"/>
+  <text class="label" x="1158" y="300">PR head</text>
+  <path class="edge" d="M1506 430V576"/>
+  <text class="label" x="1396" y="491">Read-only evidence</text>
+  <path class="edge" d="M1224 694H1094"/>
+  <rect class="condition" x="1104" y="648" width="108" height="34" rx="17"/>
+  <text class="label" x="1158" y="672">Findings</text>
+  <path class="edge handoff" d="M644 694H514"/>
+  <rect class="condition" x="524" y="648" width="108" height="34" rx="17"/>
+  <text class="label" x="578" y="672">Clear</text>
+  <path class="edge" d="M984 810V862Q984 874 996 874H1436Q1448 874 1448 886V910"/>
+  <rect class="condition" x="1049" y="828" width="334" height="36" rx="18"/>
+  <text class="label" x="1216" y="853">Blockers · up to 2 fix rounds</text>
+  <path class="edge handoff" d="M752 810V862Q752 874 740 874H300Q288 874 288 886V910"/>
+  <rect class="condition" x="353" y="828" width="334" height="36" rx="18"/>
+  <text class="label" x="520" y="853">Still blocked after 2 rounds</text>
+  <path class="edge" d="M1224 1028H1094"/>
+  <rect class="condition" x="1104" y="982" width="108" height="34" rx="17"/>
+  <text class="label" x="1158" y="1006">Patch</text>
+  <path class="edge handoff" d="M644 1028H514"/>
+  <rect class="condition" x="524" y="982" width="108" height="34" rx="17"/>
+  <text class="label" x="578" y="1006">No push</text>
+  <path class="edge" d="M868 1144V1200Q868 1216 884 1216H1734Q1750 1216 1750 1200V330Q1750 314 1734 314H1674"/>
+  <text class="label" x="1309" y="1203">New commit starts an independent audit</text>
+
+  <path d="M56 1250H1744" stroke="#cbd5e1" stroke-width="2"/>
+  <text class="note" x="56" y="1301" color="#1d4ed8">Missing verdict?</text>
+  <text class="body" x="228" y="1301">Retry if pending for 60 minutes. After 3 attempts, request maintainer review.</text>
+  <text class="note" x="1744" y="1301" text-anchor="end" color="#4338ca">GitHub Agentic Workflows · Codex CLI via OpenCode Go</text>
+</svg>

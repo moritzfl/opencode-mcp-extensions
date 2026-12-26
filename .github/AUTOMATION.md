@@ -33,8 +33,10 @@ npm, or accepts `TEST_OPENCODE` pointing at that release.
 For `drift:spec` and `drift:opencode`, the scheduled workflow distinguishes aligned (`0`), drift (`1`), and error (`2`).
 On drift it writes only `drift/spec.json` or `drift/opencode.json`, reruns the check, and publishes only when the rerun
 is aligned and that reference file has a diff. Setup and parse errors still fail. The fixed branches `drift/mcp-spec`
-and `drift/opencode-source` each have at most one open review PR, and nothing auto-merges. Automation never ports
-production code. A dedicated maintenance workflow runs on every push to `main`, on schedule, and on manual dispatch.
+and `drift/opencode-source` each have at most one open review PR. Only the reference changes in the publisher's commit.
+The [fix agent](workflows/drift-fix.md) can add implementation changes in later commits.
+
+[Branch maintenance](workflows/drift-branch-maintenance.yml) runs on pushes to `main`, daily, and on manual dispatch.
 Like Renovate, it leaves a branch behind `main` alone unless it no longer rebases cleanly. It only tries the rebase and
 never pushes it; a conflict launches a separate same-branch coding task whose prompt is limited to resolving that
 rebase, running format/typecheck/tests, and pushing without merge. The daily publisher run fast-forwards or rebases its
@@ -53,13 +55,15 @@ classified.
 
 ### Drift automation
 
+[![Agentic drift review: GitHub Actions opens a draft, audits the latest commit and sends permitted fixes through a fresh audit before maintainer review.](drift-automation.svg)](drift-automation.svg)
+
 A maintainer review is requested when a drift PR is ready to merge, or when the agents cannot resolve it. Nothing merges
 by itself.
 
 1. A drift PR is a draft until an audit passes. [Drift agent](workflows/drift-agent.yml) starts an audit for every new
    head, so it also covers rebases, manual pushes and audit runs that died.
-2. The [audit](workflows/drift-audit.md) runs the checks itself, gives the agent the full upstream source and no write
-   access, and reports in one comment plus the `drift-audit` commit status.
+2. The [audit](workflows/drift-audit.md) runs the checks and gives the agent read-only upstream evidence. A separate job
+   validates the findings against that evidence, updates one PR comment and sets the `drift-audit` commit status.
 3. A clean audit marks the PR ready and requests a maintainer review. With blockers, a
    [fix agent](workflows/drift-fix.md) commits to the same branch, limited to `src/`, `test/`, `docs/` and `README.md`,
    and the result is audited again. After two rounds, or when the fix agent changes nothing, the PR goes to the
