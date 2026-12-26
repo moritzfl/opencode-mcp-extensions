@@ -109,6 +109,18 @@ async function git(dir: string, ...args: string[]) {
   return (await exec("git", ["--git-dir", dir, ...args], { maxBuffer: 256 * 1024 * 1024 })).stdout
 }
 
+/** MCP snapshots track dated directories. Ask Git for the individual files covered by the watched patch. */
+export async function diffEvidence(bare: string, range: string[], tracked: string[]) {
+  const diff = (options: string[], paths: string[]) =>
+    git(bare, "--literal-pathspecs", "diff", "--no-renames", ...options, ...range, "--", ...paths)
+  const names = async (paths: string[]) => (await diff(["--name-only", "-z"], paths)).split("\0").filter(Boolean)
+  return {
+    paths: await names([]),
+    watched: tracked.length ? await names(tracked) : [],
+    patch: tracked.length ? await diff(["--unified=8"], tracked) : "",
+  }
+}
+
 async function upstreamCommits(repo: string, before: string, after: string) {
   const token = process.env.GH_TOKEN
   const commits: Source["commits"] = []
@@ -146,18 +158,15 @@ export async function collectEvidence(base: Reference, head: Reference, out: str
       after.commit,
     )
     const range = [before.commit, after.commit]
-    const paths = (await git(bare, "diff", "--name-only", "--no-renames", ...range)).split("\n").filter(Boolean)
+    const { paths, watched, patch } = await diffEvidence(bare, range, source.watched)
     const commits = before.commit === emptyTree ? [] : await upstreamCommits(source.repo, before.commit, after.commit)
     await git(bare, "--work-tree", tree, "checkout", "--quiet", after.commit, "--", ".")
-    await writeFile(
-      join(dir, "watched.patch"),
-      source.watched.length ? await git(bare, "diff", "--unified=8", ...range, "--", ...source.watched) : "",
-    )
+    await writeFile(join(dir, "watched.patch"), patch)
     await writeFile(join(dir, "stat.txt"), await git(bare, "diff", "--stat", "--stat-width=160", ...range))
     await writeFile(join(dir, "commits.txt"), commits.map((c) => `${c.sha} ${c.subject}`).join("\n") + "\n")
     await writeFile(join(dir, "facts.json"), JSON.stringify(source.facts, null, 2) + "\n")
-    await writeFile(join(dir, "watched.txt"), source.watched.join("\n") + "\n")
-    sources.push({ ...source, commits, paths })
+    await writeFile(join(dir, "watched.txt"), watched.join("\n") + "\n")
+    sources.push({ ...source, commits, paths, watched })
   }
   return sources
 }

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { test, type TestContext } from "node:test"
 import { pathToFileURL } from "node:url"
+import { diffEvidence } from "../scripts/drift-agent.ts"
 
 // Real git trees, tags, moving branches, caches and CLI exit statuses. Forbid
 // network access even if an upstream URL stops matching the fixture rewrite.
@@ -117,6 +118,35 @@ https://github.com/modelcontextprotocol/ext-beta
   await core.commit({ [overview]: "unrecognized new format" })
   assert.match(f.check(2, "spec"), /catalog section missing/i)
   assert.equal(await f.baseline("spec"), original)
+})
+
+test("audit evidence expands watched directories into exactly the files changed in the patch", async (t) => {
+  const f = await fixture(t)
+  const core = await f.repository("modelcontextprotocol/modelcontextprotocol")
+  const docs = "docs/specification/2026-07-28"
+  const schema = "schema/2026-07-28"
+  await core.commit({ [`${docs}/old.mdx`]: "old", [`${schema}/schema.ts`]: "v1", [`${schema}/same.ts`]: "same" })
+  core.git("rm", "-q", `${docs}/old.mdx`)
+  await core.commit({
+    [`${docs}/basic/index.mdx`]: "new",
+    [`${schema}/schema.ts`]: "v2",
+    [`${schema}-draft/schema.ts`]: "draft",
+    "spec/[beta].md": "published",
+    "spec/b.md": "unrelated",
+  })
+  const bare = core.git("rev-parse", "--absolute-git-dir").trim()
+  const range = ["HEAD^", "HEAD"]
+  const { paths, watched, patch } = await diffEvidence(bare, range, [docs, schema, "spec/[beta].md"])
+  assert.deepEqual(watched, [`${docs}/basic/index.mdx`, `${docs}/old.mdx`, `${schema}/schema.ts`, "spec/[beta].md"])
+  assert.deepEqual(
+    watched,
+    paths.filter((path) => !path.includes("-draft") && path !== "spec/b.md"),
+  )
+  assert.deepEqual(
+    [...patch.matchAll(/^diff --git a\/(\S+) b\//gm)].map((match) => match[1]),
+    watched,
+  )
+  assert.deepEqual(await diffEvidence(bare, range, []), { paths, watched: [], patch: "" })
 })
 
 test("OpenCode watch: independent development and stable refs, opt-in flags and promotion to default", async (t) => {
