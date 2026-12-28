@@ -7,12 +7,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-28
+
 ### Fixed
 
 - Stop polling completed MCP Tasks that return an empty receipt. Report invalid tool results once and keep private
   metadata out of the session.
 - Show initial task progress in Desktop, retain the last message until the task changes phase, and remember the server's
   latest polling interval across restarts.
+- Send an empty content object when answering approval-only task questions.
+- Accept empty event titles in the Events relay, follow empty pagination cursors in the Events and tool catalogs, and
+  keep polling when a page only advances the cursor. Invalid event payloads are skipped instead of ending the stream,
+  and upstream JSON-RPC error data is forwarded through the relay.
+- Reject device authorization endpoints served by a discovery document for another issuer, register the SSO client as a
+  native application, and forward an empty `iss` value from the sign-in callback.
 
 ## [0.5.1] - 2026-12-18
 
@@ -101,7 +109,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Render interactive MCP Apps inside Desktop conversations.
 - Use poll-only and webhook-only MCP Events in OpenCode's native event automations.
 
-[Unreleased]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.5.2...HEAD
+[0.5.2]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.3.0...v0.4.0
