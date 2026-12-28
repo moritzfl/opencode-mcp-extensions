@@ -569,7 +569,7 @@ export function interactiveIdentity(config: Enterprise, options: LoginOptions = 
         if (!response?.ok) continue
         const document = (await response.json().catch(() => undefined)) as Record<string, unknown> | undefined
         const device = document?.device_authorization_endpoint
-        if (typeof device === "string") {
+        if (typeof device === "string" && sameIssuer(document?.issuer, issuer.href)) {
           Object.assign(found, { device_authorization_endpoint: device })
           break
         }
