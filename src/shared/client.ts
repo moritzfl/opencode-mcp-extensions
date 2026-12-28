@@ -124,10 +124,10 @@ export async function catalog(client: Client, signal: AbortSignal) {
   const seen = new Set<string>()
   let cursor: string | undefined
   for (let page = 0; page < 100; page++) {
-    const result = await client.listTools(cursor ? { cursor } : undefined, { signal })
+    const result = await client.listTools(cursor !== undefined ? { cursor } : undefined, { signal })
     tools.push(...result.tools)
     cursor = result.nextCursor
-    if (!cursor) return tools
+    if (cursor === undefined) return tools
     if (seen.has(cursor)) throw new Error("The MCP tool catalog repeated a cursor.")
     seen.add(cursor)
   }

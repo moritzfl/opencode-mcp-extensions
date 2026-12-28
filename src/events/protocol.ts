@@ -36,12 +36,16 @@ export async function listEventTypes(client: Client, signal: AbortSignal) {
   const seen = new Set<string>()
   let next: string | undefined
   for (let page = 0; page < 100; page++) {
-    const result = await client.request({ method: "events/list", params: next ? { cursor: next } : {} }, eventList, {
-      signal,
-    })
+    const result = await client.request(
+      { method: "events/list", params: next !== undefined ? { cursor: next } : {} },
+      eventList,
+      {
+        signal,
+      },
+    )
     types.push(...result.events)
     next = result.nextCursor
-    if (!next) return types
+    if (next === undefined) return types
     if (seen.has(next)) throw new Error("Events catalog returned a repeated cursor.")
     seen.add(next)
   }

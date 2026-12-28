@@ -163,7 +163,7 @@ async function callbackServer(
         '<!doctype html><meta charset=utf-8><title>Signed in</title><body style="font-family:system-ui;margin:3rem"><h1>Signed in</h1><p>You can close this window and return to OpenCode.</p>',
       )
     const iss = url.searchParams.get("iss")
-    settle?.({ code, ...(iss ? { iss } : {}) })
+    settle?.({ code, ...(iss !== null ? { iss } : {}) })
   })
 
   const url = await bindLoopback(server, configured)
@@ -682,6 +682,7 @@ export function interactiveIdentity(config: Enterprise, options: LoginOptions = 
         clientMetadata: {
           client_name: "OpenCode MCP Extensions",
           redirect_uris: [callback.url.href],
+          application_type: "native",
           grant_types: ["authorization_code", "refresh_token"],
           response_types: ["code"],
           token_endpoint_auth_method: secret ? "client_secret_post" : "none",
