@@ -869,6 +869,111 @@ test("interactive OIDC device flow polls the token endpoint", async (t) => {
   assert.equal(polls, 2)
 })
 
+test("interactive OIDC device discovery ignores a device endpoint from another issuer", async (t) => {
+  const cacheDirectory = await mkdtemp(join(tmpdir(), "opencode-mcp-sso-device-issuer-"))
+  t.after(() => rm(cacheDirectory, { recursive: true, force: true }))
+  let idp = ""
+  let deviceCalls = 0
+  let otherDeviceCalls = 0
+  let opened = ""
+  const server = await http(t, async (req, res) => {
+    const issuer = `${idp}/tenant`
+    if (req.method === "GET" && req.url === "/.well-known/oauth-authorization-server/tenant")
+      return json(res, {
+        issuer,
+        authorization_endpoint: `${idp}/authorize`,
+        token_endpoint: `${idp}/token`,
+        jwks_uri: `${idp}/jwks`,
+        response_types_supported: ["code"],
+        subject_types_supported: ["public"],
+        id_token_signing_alg_values_supported: ["none"],
+        token_endpoint_auth_methods_supported: ["none"],
+        scopes_supported: ["openid", "offline_access"],
+      })
+    if (req.method === "GET" && req.url === "/.well-known/openid-configuration/tenant")
+      return json(res, {
+        issuer: "https://other-issuer.example.com",
+        authorization_endpoint: `${idp}/authorize`,
+        token_endpoint: `${idp}/token`,
+        device_authorization_endpoint: `${idp}/device-other`,
+        response_types_supported: ["code"],
+        subject_types_supported: ["public"],
+        id_token_signing_alg_values_supported: ["none"],
+        scopes_supported: ["openid", "offline_access"],
+      })
+    if (req.method === "GET" && req.url === "/tenant/.well-known/openid-configuration")
+      return json(res, {
+        issuer,
+        authorization_endpoint: `${idp}/authorize`,
+        token_endpoint: `${idp}/token`,
+        device_authorization_endpoint: `${idp}/device`,
+        jwks_uri: `${idp}/jwks`,
+        response_types_supported: ["code"],
+        subject_types_supported: ["public"],
+        id_token_signing_alg_values_supported: ["none"],
+        token_endpoint_auth_methods_supported: ["none"],
+        scopes_supported: ["openid", "offline_access"],
+      })
+    if (req.method === "POST" && req.url === "/device-other") {
+      otherDeviceCalls += 1
+      return json(res, {
+        device_code: "device-code",
+        user_code: "WXYZ-9876",
+        verification_uri: `${idp}/verify-other`,
+        expires_in: 30,
+        interval: 1,
+      })
+    }
+    if (req.method === "POST" && req.url === "/device") {
+      deviceCalls += 1
+      return json(res, {
+        device_code: "device-code",
+        user_code: "ABCD-EFGH",
+        verification_uri: `${idp}/verify`,
+        expires_in: 30,
+        interval: 1,
+      })
+    }
+    if (req.method === "POST" && req.url === "/token") {
+      const form = new URLSearchParams(await body(req))
+      assert.equal(form.get("grant_type"), "urn:ietf:params:oauth:grant-type:device_code")
+      assert.equal(form.get("device_code"), "device-code")
+      return json(res, {
+        access_token: "device-access",
+        token_type: "Bearer",
+        id_token: jwt({
+          iss: issuer,
+          aud: "sso-client",
+          exp: Math.floor(Date.now() / 1000) + 3600,
+        }),
+      })
+    }
+    json(res, {}, 404)
+  })
+  idp = server
+  const config: Enterprise = {
+    type: "enterprise-auth",
+    issuer: "https://resource.example.com",
+    clientId: "resource-client",
+    secretEnv: "UNUSED_RESOURCE_SECRET",
+    idpTokenEndpoint: `${idp}/token`,
+    idpClientId: "sso-client",
+    idpLogin: { issuer: `${idp}/tenant`, scope: "openid offline_access", mode: "device" },
+  }
+  const identity = interactiveIdentity(config, {
+    allowLogin: true,
+    cacheFile: join(cacheDirectory, "identity.json"),
+    timeoutMs: 5000,
+    open: async (url) => {
+      opened = url.href
+    },
+  })
+  assert.ok(await identity())
+  assert.equal(deviceCalls, 1)
+  assert.equal(otherDeviceCalls, 0)
+  assert.equal(opened, `${idp}/verify`)
+})
+
 test("interactive OIDC device login aborts during a long polling interval", async (t) => {
   const cacheDirectory = await mkdtemp(join(tmpdir(), "opencode-mcp-sso-abort-device-"))
   t.after(() => rm(cacheDirectory, { recursive: true, force: true }))
