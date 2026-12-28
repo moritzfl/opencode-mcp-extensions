@@ -445,9 +445,10 @@ test("interactive OIDC dynamically registers a client when idpClientId is omitte
         scopes_supported: ["openid"],
       })
     if (req.method === "POST" && req.url === "/register") {
-      const metadata = JSON.parse(await body(req)) as { redirect_uris?: string[] }
+      const metadata = JSON.parse(await body(req)) as { redirect_uris?: string[]; application_type?: string }
       assert.equal(metadata.redirect_uris?.length, 1)
       assert.match(metadata.redirect_uris[0], /^http:\/\/127\.0\.0\.1:\d+\/callback$/)
+      assert.equal(metadata.application_type, "native")
       registrations += 1
       return json(res, {
         client_id: "dynamic-client",
@@ -516,6 +517,70 @@ test("interactive OIDC dynamically registers a client when idpClientId is omitte
   assert.equal(await second.clientId(), "dynamic-client")
   assert.equal(registrations, 1)
   assert.equal(grants, 1)
+})
+
+test("interactive OIDC login rejects an empty iss value before token exchange", async (t) => {
+  const cacheDirectory = await mkdtemp(join(tmpdir(), "opencode-mcp-sso-empty-iss-"))
+  t.after(() => rm(cacheDirectory, { recursive: true, force: true }))
+  const cacheFile = join(cacheDirectory, "identity.json")
+  let idp = ""
+  let nonce = ""
+  let exchanges = 0
+  const server = await http(t, async (req, res) => {
+    if (req.method === "GET" && req.url === "/.well-known/openid-configuration")
+      return json(res, {
+        issuer: idp,
+        authorization_endpoint: `${idp}/authorize`,
+        token_endpoint: `${idp}/token`,
+        jwks_uri: `${idp}/jwks`,
+        response_types_supported: ["code"],
+        subject_types_supported: ["public"],
+        id_token_signing_alg_values_supported: ["none"],
+        code_challenge_methods_supported: ["S256"],
+        token_endpoint_auth_methods_supported: ["none"],
+        scopes_supported: ["openid"],
+      })
+    if (req.method === "GET" && req.url?.startsWith("/authorize")) {
+      const url = new URL(req.url, idp)
+      nonce = url.searchParams.get("nonce")!
+      const redirect = new URL(url.searchParams.get("redirect_uri")!)
+      redirect.searchParams.set("code", "authorization-code")
+      redirect.searchParams.set("state", url.searchParams.get("state")!)
+      redirect.searchParams.set("iss", "")
+      res.writeHead(302, { location: redirect.href }).end()
+      return
+    }
+    if (req.method === "POST" && req.url === "/token") {
+      exchanges += 1
+      return json(res, {
+        access_token: "access-token",
+        token_type: "Bearer",
+        expires_in: 3600,
+        refresh_token: "refresh-token",
+        id_token: jwt({ iss: idp, aud: "sso-client", exp: Math.floor(Date.now() / 1000) + 3600, nonce }),
+      })
+    }
+    json(res, {}, 404)
+  })
+  idp = server
+  const config: Enterprise = {
+    type: "enterprise-auth",
+    issuer: "https://resource.example.com",
+    clientId: "resource-client",
+    secretEnv: "UNUSED_RESOURCE_SECRET",
+    idpTokenEndpoint: `${idp}/token`,
+    idpClientId: "sso-client",
+    idpLogin: { issuer: idp, scope: "openid", cache: "file" },
+  }
+  const identity = interactiveIdentity(config, {
+    allowLogin: true,
+    cacheFile,
+    open: async (url) => {
+      assert.equal((await fetch(url)).status, 200)
+    },
+  })
+  await assert.rejects(identity(), /Issuer mismatch in authorization response/)
+  assert.equal(exchanges, 0)
 })
 
 test("interactive OIDC cache is encrypted with a key store", async (t) => {

@@ -11,7 +11,14 @@ import { createInterface } from "node:readline"
 import { setTimeout as delay } from "node:timers/promises"
 import { fromJsonSchema, SUBSCRIPTION_ID_META_KEY, type Client } from "@modelcontextprotocol/client"
 import { followWebhook, receiver } from "../src/events/webhook.ts"
-import { eventList, nextPollDelayMs, pollResult, type EventRequest, type EventStream } from "../src/events/protocol.ts"
+import {
+  eventList,
+  listEventTypes,
+  nextPollDelayMs,
+  pollResult,
+  type EventRequest,
+  type EventStream,
+} from "../src/events/protocol.ts"
 import { discovery, distFile, http, mcp, McpError, prefix, stdio, until, context } from "./helpers.ts"
 
 const capabilities = { extensions: { [prefix + "events"]: {} } }
@@ -171,6 +178,33 @@ test("status probe lists upstream event types", async (t) => {
   const check = status.checks.find((item) => item.extension === "mcp-events" && item.stage === "events")
   assert.equal(check?.status, "ok")
   assert.match(check?.message ?? "", /2 event types \(poll, webhook\)/)
+})
+
+test("event types follow an empty page cursor", async () => {
+  const cursors: (string | undefined)[] = []
+  const client = {
+    async request(request: { params: { cursor?: string } }) {
+      cursors.push(request.params.cursor)
+      const second = request.params.cursor === ""
+      return {
+        events: [
+          {
+            name: second ? "alert" : "build",
+            delivery: ["poll"],
+            inputSchema: { type: "object" },
+            payloadSchema: { type: "object" },
+          },
+        ],
+        ...(second ? {} : { nextCursor: "" }),
+      }
+    },
+  } as unknown as Client
+  const types = await listEventTypes(client, new AbortController().signal)
+  assert.deepEqual(
+    types.map((type) => type.name),
+    ["build", "alert"],
+  )
+  assert.deepEqual(cursors, [undefined, ""])
 })
 
 test("poll results treat an omitted replay cursor as null", async () => {
