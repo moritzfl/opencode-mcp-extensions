@@ -214,14 +214,15 @@ export async function desktopHost(options: Record<string, unknown> = {}, origin?
   const RoutedChanged = new FakeSignal()
   const Changed = new FakeSignal()
   const Sessions = {
-    Get(id: string, server?: string) {
-      return sessions.find((item) => item.id === id && (!server || item.serverId === server)) ?? null
+    Get(id: string, server = Servers.Current()) {
+      return sessions.find((item) => item.id === id && item.serverId === server) ?? null
     },
     List(options: { server?: string; directory?: string } = {}) {
+      const server = options.server ?? Servers.Current()
+      if (origin && server !== origin) return []
       return sessions.filter(
         (item) =>
-          (!options.server || options.server === "*" || item.serverId === options.server) &&
-          (!options.directory || item.directory === options.directory),
+          (server === "*" || item.serverId === server) && (!options.directory || item.directory === options.directory),
       )
     },
     Routed: () => routed ?? null,
@@ -357,8 +358,12 @@ export async function desktopHost(options: Record<string, unknown> = {}, origin?
       return value
     },
     async route(value: SessionFixture | undefined, wait = true) {
+      const previous = routed
       routed = value
-      RoutedChanged.Fire(value)
+      // Desktop 2.7 tracks the routed ID and directory, and omits serverId in the signal payload.
+      if (previous?.id !== value?.id || previous?.directory !== value?.directory)
+        RoutedChanged.Fire(value && { id: value.id, directory: value.directory })
+      if (previous?.serverId !== value?.serverId) ServersChanged.Fire()
       if (wait) await flush()
     },
     async changed(value: SessionFixture) {

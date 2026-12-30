@@ -18,11 +18,11 @@ export = plugin.defineWindow((ctx) => {
   let routed: string | undefined
   let disposed = false
 
-  function findSession(sessionID: string, serverID?: string): Session | null {
-    if (serverID) return Sessions.Get(sessionID, serverID)
+  function findSession(sessionID: string): Session | null {
     const current = Sessions.Routed()
-    if (current?.id === sessionID) return current
-    return Sessions.List({ server: "*" }).find((session) => session.id === sessionID) ?? null
+    if (current) return current.id === sessionID ? current : null
+    const server = Servers.Current()
+    return server ? Sessions.Get(sessionID, server) : null
   }
 
   function modelFor(session: ModelSession): TaskModel {
@@ -92,7 +92,7 @@ export = plugin.defineWindow((ctx) => {
           pending.delete(key)
           if (disposed) return
           const current = findSession(props.sessionId)
-          if (!current) return
+          if (!current || sessionKey(current) !== key) return
           const model = modelFor(current)
           if (Sessions.Routed()?.id === current.id) activate(current, true)
           panel?.Refresh()
@@ -126,21 +126,19 @@ export = plugin.defineWindow((ctx) => {
     const sessionID = event.type === "form.created" ? event.data?.form?.sessionID : event.data?.sessionID
     refreshEvent(event, sessionID)
   })
-  Server.Connected.Connect((connected) => {
-    for (const model of models.values()) if (model.active) model.refresh(connected)
-  })
-  Servers.Changed.Connect(() => {
-    for (const model of models.values()) if (model.active) model.refresh()
-  })
-  Sessions.RoutedChanged.Connect((session) => activate(session))
+  // Desktop 2.7 can omit serverId from session signals, and changing only the server
+  // can leave the routed ID and directory unchanged.
+  Server.Connected.Connect((connected) => activate(Sessions.Routed(), connected))
+  Servers.Changed.Connect(() => activate(Sessions.Routed()))
+  Sessions.RoutedChanged.Connect(() => activate(Sessions.Routed()))
   Sessions.Changed.Connect((session) => {
-    const model = models.get(sessionKey(session))
-    if (model?.active) model.refresh()
+    const current = Sessions.Routed()
+    if (current?.id === session.id && (!session.serverId || session.serverId === current.serverId)) activate(current)
     panel?.Refresh()
   })
 
   function poll() {
-    const live = new Set(Sessions.List({ server: "*" }).map(sessionKey))
+    const live = new Set(Sessions.List().map(sessionKey))
     for (const [key, model] of models) {
       // Session listings can briefly omit a routed session during reconnects.
       // Keep its model and in-flight generation; prune only inactive models.
@@ -149,12 +147,7 @@ export = plugin.defineWindow((ctx) => {
       models.delete(key)
       panel?.Refresh()
     }
-    const current = Sessions.Routed()
-    if (current && !models.has(sessionKey(current))) {
-      activate(current, true)
-      return
-    }
-    for (const model of models.values()) if (model.active) model.refresh()
+    activate(Sessions.Routed())
   }
 
   activate(Sessions.Routed())

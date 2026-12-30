@@ -191,6 +191,25 @@ test("a server-delivered Tasks panel starts and follows task and form events on 
   await host.dispose()
 })
 
+test("switching servers with the same session ID and directory changes task and form targets", async () => {
+  const host = await desktopHost()
+  const local = host.addSession(session("ses_view"), true)
+  const remote = host.addSession(session("ses_view", "remote"))
+  host.setup()
+  await host.flush()
+
+  for (const target of [remote, local]) {
+    host.rpcCalls.length = 0
+    host.requests.length = 0
+    await host.route(target)
+    await host.fireIntervals()
+    assert.ok(host.rpcCalls.some((call) => call.method === "pending"))
+    assert.ok(host.requests.length > 0)
+    for (const { options } of [...host.rpcCalls, ...host.requests]) assert.equal(options.server, target.serverId)
+  }
+  await host.dispose()
+})
+
 test("Tasks opt-out withdraws the entire GUI before services or timers start", async () => {
   const host = await desktopHost({ tasks: false })
   host.addSession(session("ses_view"), true)

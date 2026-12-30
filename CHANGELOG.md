@@ -9,7 +9,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
-- Fix MCP Extensions failing to start when loaded from a remote OpenCode server in Desktop.
+- Fix MCP Extensions failing to start when loaded from a remote OpenCode server in Desktop. Tasks and forms follow the
+  active server even when two servers share the same session ID and workspace path.
 
 ## [0.5.2] - 2026-12-28
 
