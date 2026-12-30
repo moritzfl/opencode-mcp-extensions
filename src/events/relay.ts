@@ -132,14 +132,21 @@ async function follow(id: string | number, params: typeof subscribeParams.Type, 
   }, heartbeatMs)
   try {
     if (listener && availableMode(type) === "webhook") return await followWebhook(listener, request, stream)
+    let initial = true
     while (!signal.aborted) {
       const requestCursor = position
       const batch = await request(
         "events/poll",
-        { cursor: requestCursor, maxAgeMs: params.maxAgeMs, maxEvents: 100 },
+        {
+          cursor: requestCursor,
+          // Limit replay age only when resuming. Later polls carry no limit, so a long wait cannot move the window past the cursor.
+          ...(initial && typeof params.cursor === "string" ? { maxAgeMs: params.maxAgeMs } : {}),
+          maxEvents: 100,
+        },
         pollResult,
         signal,
       )
+      initial = false
       // The batch cursor commits *all* events. Using it on the first event
       // would skip the remainder if OpenCode disconnected mid-batch.
       if (!active || batch.truncated)

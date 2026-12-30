@@ -129,13 +129,13 @@ async function rawRelay(t: TestContext, url: string) {
   t.after(close)
   return {
     close,
-    start(cursor: string | null) {
+    start(cursor: string | null, maxAgeMs?: number) {
       child.stdin.write(
         `${JSON.stringify({
           jsonrpc: "2.0",
           id: 1,
           method: "events/stream",
-          params: { name: "build", arguments: {}, cursor },
+          params: { name: "build", arguments: {}, cursor, ...(maxAgeMs === undefined ? {} : { maxAgeMs }) },
         })}\n`,
       )
     },
@@ -386,6 +386,45 @@ test("poll relay immediately follows cursor progress but waits when a page makes
   await until(() => positions.length >= 2)
   await delay(100)
   assert.deepEqual(positions, [null, "advanced"])
+})
+
+test("poll relay limits replay age only on the initial poll resume", async (t) => {
+  const polls: Record<string, unknown>[] = []
+  const url = await http(t, (req, res) =>
+    mcp(req, res, (method, params) => {
+      if (method === "server/discover") return discovery(capabilities.extensions)
+      if (method === "events/list")
+        return {
+          events: [
+            {
+              name: "build",
+              delivery: ["poll"],
+              inputSchema: { type: "object" },
+              payloadSchema: { type: "object" },
+            },
+          ],
+        }
+      if (method === "events/poll") {
+        polls.push({
+          name: params.name,
+          arguments: params.arguments,
+          cursor: params.cursor,
+          ...(params.maxAgeMs === undefined ? {} : { maxAgeMs: params.maxAgeMs }),
+          maxEvents: params.maxEvents,
+        })
+        return polls.length === 1
+          ? { events: [], cursor: "c1", truncated: false, hasMore: true, nextPollMs: 0 }
+          : { events: [], cursor: "c1", truncated: false, hasMore: false, nextPollMs: 60000 }
+      }
+    }),
+  )
+  const relay = await rawRelay(t, url)
+  relay.start("saved", 123)
+  await until(() => polls.length >= 2)
+  assert.deepEqual(polls.slice(0, 2), [
+    { name: "build", arguments: {}, cursor: "saved", maxAgeMs: 123, maxEvents: 100 },
+    { name: "build", arguments: {}, cursor: "c1", maxEvents: 100 },
+  ])
 })
 
 test("poll relay resumes mid-batch without skipping across truncated and empty batches", async (t) => {
