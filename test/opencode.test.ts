@@ -82,7 +82,20 @@ async function service(
     if (!res.ok) throw new Error(`${path} HTTP ${res.status}: ${(await res.text()).slice(0, 250)}`)
     return (res.status === 204 ? undefined : await res.json()) as T
   }
-  return { api, home, stop, log: () => log.slice(-5000) }
+  async function raw(path: string) {
+    const endpoint = new URL(path, url)
+    endpoint.searchParams.set("location[directory]", directory)
+    const res = await fetch(endpoint, {
+      headers: {
+        authorization: `Basic ${Buffer.from("opencode:" + password).toString("base64")}`,
+        "accept-encoding": "identity",
+      },
+      signal: AbortSignal.timeout(15000),
+    })
+    if (!res.ok) throw new Error(`${path} HTTP ${res.status}: ${(await res.text()).slice(0, 250)}`)
+    return new Uint8Array(await res.arrayBuffer())
+  }
+  return { api, raw, home, stop, log: () => log.slice(-5000) }
 }
 
 const mcpFlags = (process.env.TEST_MCP_FLAGS ?? "mcp_apps").split(",").filter(Boolean)
@@ -266,7 +279,11 @@ test(
     const registry =
       tarball && packedVersion ? await npmRegistry(t, suite, [{ version: packedVersion, tarball }]) : undefined
     const targetPackage = registry ? latest : resolve(".")
-    const idle = await service(t, { plugins: [{ package: targetPackage }] }, { registry: registry?.url })
+    const idle = await service(
+      t,
+      { experimental: { remote_gui_plugins: true }, plugins: [{ package: targetPackage }] },
+      { registry: registry?.url },
+    )
     const plugin = await loadSuite(idle)
     assert.deepEqual(plugin.features, { server: true, gui: true })
     if (registry) {
@@ -281,15 +298,36 @@ test(
       await readFile(join(initial.directory, "init.js"), "utf8"),
       await readFile(distFile("gui/init.js"), "utf8"),
     )
-    // Remote Desktop clients fetch the bundle from the server starting in 2.6.6.
-    const { version } = await idle.api<{ version: string }>("/api/info")
-    if (!/^2\.6\.[0-5]$/.test(version)) {
-      const { data } = await idle.api<PluginGuiOutput>(`/api/plugin/gui?id=${suite}&include=files`)
-      assert.equal(data.filesError, undefined)
+    // Remote Desktop clients fetch the bundle from the server starting in 2.6.6. Newer hosts
+    // serve it as a tar archive only with the remote GUI opt-in enabled for this host.
+    const { data: flags } = await idle.api<{ data: Record<string, boolean> }>("/api/experimental/flag")
+    if (Object.hasOwn(flags, "remote_gui_plugins")) {
+      assert.equal(flags.remote_gui_plugins, true)
+      const bundle = await idle.raw(`/api/experimental/plugin/${encodeURIComponent(suite)}/gui/bundle`)
+      const decode = new TextDecoder()
+      const field = (offset: number, length: number) =>
+        decode
+          .decode(bundle.subarray(offset, offset + length))
+          .replace(/\0.*$/, "")
+          .trim()
+      const files = new Map<string, string>()
+      for (let offset = 0; offset + 512 <= bundle.byteLength;) {
+        if (bundle.subarray(offset, offset + 512).every((byte) => byte === 0)) break
+        const size = Number.parseInt(field(offset + 124, 12) || "0", 8)
+        const prefix = field(offset + 345, 155)
+        const name = field(offset, 100)
+        files.set(
+          prefix ? `${prefix}/${name}` : name,
+          decode.decode(bundle.subarray(offset + 512, offset + 512 + size)),
+        )
+        offset += 512 + Math.ceil(size / 512) * 512
+      }
       for (const path of ["plugin.toml", "init.js", "locales/en.json", "locales/de.json"]) {
-        const file = data.files?.find((entry) => entry.path === path)
-        assert.ok(file, `Missing remote Desktop file: ${path}`)
-        assert.equal(file.content, await readFile(distFile(`gui/${path}`), "utf8"))
+        assert.equal(
+          files.get(path),
+          await readFile(distFile(`gui/${path}`), "utf8"),
+          `Missing remote Desktop file: ${path}`,
+        )
       }
     }
     assert.deepEqual((await idle.api<ServerList>("/api/mcp")).data, [])

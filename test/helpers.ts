@@ -61,6 +61,8 @@ interface FixtureParams {
   name: string
   uri: string
   cursor: string | null
+  maxAgeMs?: number
+  maxEvents?: number
   arguments: Record<string, unknown>
   delivery: { mode: string; url: string; secret: string }
   inputResponses: Record<string, { action: string }>

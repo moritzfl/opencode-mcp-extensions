@@ -34,7 +34,9 @@ implementation. Where native support is partial, the plugin covers only the miss
 Add the package to `opencode.jsonc`. Use the global config (`~/.config/opencode/opencode.jsonc`) for the Tasks panel
 across projects or on Desktop 2.6.3. Desktop 2.6.4 and newer also load the panel from an open local project's config. If
 both configs list the plugin, the global entry takes precedence for the UI. To load the panel from a remote OpenCode
-server, use 2.6.6 or newer on both Desktop and the server.
+server, use 2.6.6 or newer on both Desktop and the server. On newer hosts that loading is off until the server opts in
+with `experimental.remote_gui_plugins: true`, the Desktop **Allow remote plugins** setting, or
+`OPENCODE_FLAGS=remote_gui_plugins`.
 
 ```json
 {
@@ -367,7 +369,8 @@ bun run smoke:desktop # Linux x64/arm64
 ```
 
 The native smoke uses the developer plugin tier. It does not replace the pre-release gate: install the packed tarball in
-a clean Desktop host, approve the `server-write` capability prompt, and answer and cancel one real task interactively.
+a clean Desktop host and answer and cancel one real task interactively. Newer hosts load the panel without a capability
+prompt.
 
 The package contains the built server, `dist/gui/plugin.toml`, CommonJS and locale files, the auth and relay helpers,
 [release notes](CHANGELOG.md), screenshots, and bundled third-party notices.
