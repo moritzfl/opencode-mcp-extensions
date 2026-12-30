@@ -110,7 +110,7 @@ export const session = (id: string, serverId = "local", directory = "/project"):
   version: 1,
 })
 
-export async function desktopHost(options: Record<string, unknown> = {}) {
+export async function desktopHost(options: Record<string, unknown> = {}, origin?: string) {
   const code = await readFile(distFile("gui/init.js"), "utf8")
   const errors: unknown[] = []
   const pending = new Set<Promise<void>>()
@@ -163,7 +163,7 @@ export async function desktopHost(options: Record<string, unknown> = {}) {
   let live = true
   const requests: { method: string; path: string; body: unknown; options: any }[] = []
   const rpcCalls: { id: string; method: string; input: any; options: any }[] = []
-  const eventSources: { prefix: string; options: any; signal: FakeSignal }[] = []
+  const eventSources: { prefix: string; server?: string; signal: FakeSignal }[] = []
   const Connected = new FakeSignal()
   let rpcHandler: (method: string, input: any, options: any) => Promise<MockResponse> = async (method) => {
     if (method === "list") return output({ tasks: [] })
@@ -186,9 +186,12 @@ export async function desktopHost(options: Record<string, unknown> = {}) {
       rpcCalls.push({ id, method, input, options })
       return rpcHandler(method, input, options)
     },
-    OnEvent(prefix: string, options: any) {
+    OnEvent(prefix: string, options?: { server?: string; allServers?: boolean }) {
+      const requested = options?.server ?? (options?.allServers ? "*" : undefined)
+      if (origin && requested && requested !== origin)
+        throw new Error("Remote plugin cannot subscribe to events from another server")
       const signal = new FakeSignal()
-      eventSources.push({ prefix, options, signal })
+      eventSources.push({ prefix, server: requested ?? origin, signal })
       return signal
     },
     EncodeUri: encodeURIComponent,
@@ -197,6 +200,7 @@ export async function desktopHost(options: Record<string, unknown> = {}) {
   }
   const ServersChanged = new FakeSignal()
   const Servers = {
+    Current: () => routed?.serverId ?? origin ?? "local",
     List: () => [
       { key: "local", state: "ready" },
       { key: "remote", state: "ready" },
@@ -363,12 +367,10 @@ export async function desktopHost(options: Record<string, unknown> = {}) {
     },
     async emit(type: string, eventData: any, serverId = "local", directory?: string) {
       const event = { type, data: eventData, serverId, directory }
-      for (const source of eventSources)
-        if (
-          type.startsWith(source.prefix) &&
-          (!source.options?.server || source.options.server === "*" || source.options.server === serverId)
-        )
-          source.signal.Fire(event)
+      for (const source of eventSources) {
+        const server = source.server ?? Servers.Current()
+        if (type.startsWith(source.prefix) && (server === "*" || server === serverId)) source.signal.Fire(event)
+      }
       await flush()
     },
     async connected(value = true) {

@@ -118,10 +118,11 @@ export = plugin.defineWindow((ctx) => {
     for (const model of models.values()) if (matches(model, event, sessionID)) model.refresh()
   }
 
-  Server.OnEvent("rpc.mcp-tasks.changed", { server: "*" }).Connect((event) => {
+  // Desktop scopes subscriptions to the active server or the server that supplied the plugin.
+  Server.OnEvent("rpc.mcp-tasks.changed").Connect((event) => {
     refreshEvent(event, event.data?.sessionID)
   })
-  Server.OnEvent("form.", { server: "*" }).Connect((event) => {
+  Server.OnEvent("form.").Connect((event) => {
     const sessionID = event.type === "form.created" ? event.data?.form?.sessionID : event.data?.sessionID
     refreshEvent(event, sessionID)
   })

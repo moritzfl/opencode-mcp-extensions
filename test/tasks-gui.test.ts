@@ -168,6 +168,29 @@ test("built Psychoscript panel routes by server/location, renders tasks, focuses
   assert.equal(host.intervals.size, 0)
 })
 
+test("a server-delivered Tasks panel starts and follows task and form events on its own server", async () => {
+  const host = await desktopHost({}, "remote")
+  host.addSession(session("ses_view", "remote", "/work"), true)
+  host.setup()
+  await host.flush()
+
+  const pending = () => host.rpcCalls.filter((call) => call.method === "pending").length
+  assert.equal(pending(), 1)
+  await host.emit("rpc.mcp-tasks.changed", { sessionID: "ses_view" }, "remote", "/work")
+  assert.equal(pending(), 2)
+  await host.emit("form.created", { form: { sessionID: "ses_view" } }, "remote", "/work")
+  assert.equal(pending(), 3)
+  await host.emit("form.replied", { sessionID: "ses_view" }, "local", "/work")
+  await host.emit("rpc.mcp-tasks.changed", { sessionID: "ses_view" }, "remote", "/other")
+  assert.equal(pending(), 3)
+  assert.equal(host.requests.length, 3)
+  for (const { options } of [...host.rpcCalls, ...host.requests]) {
+    assert.equal(options.server, "remote")
+    assert.equal(options.directory, "/work")
+  }
+  await host.dispose()
+})
+
 test("Tasks opt-out withdraws the entire GUI before services or timers start", async () => {
   const host = await desktopHost({ tasks: false })
   host.addSession(session("ses_view"), true)
