@@ -7,10 +7,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.3] - 2026-12-30
+
 ### Fixed
 
-- Fix MCP Extensions failing to start when loaded from a remote OpenCode server in Desktop. Tasks and forms follow the
-  active server even when two servers share the same session ID and workspace path.
+- MCP Extensions now starts in Desktop when loaded from a remote OpenCode server. Switching between servers with the
+  same session ID and workspace path updates the Tasks panel and forms.
+- The Events relay applies the replay age limit only when resuming from a saved cursor, so long waits between polls no
+  longer cause it to skip events.
 
 ## [0.5.2] - 2026-12-28
 
@@ -114,7 +118,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Render interactive MCP Apps inside Desktop conversations.
 - Use poll-only and webhook-only MCP Events in OpenCode's native event automations.
 
-[Unreleased]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.5.2...HEAD
+[Unreleased]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.5.3...HEAD
+[0.5.3]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.4.0...v0.5.0
