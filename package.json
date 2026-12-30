@@ -57,7 +57,7 @@
     "@modelcontextprotocol/client": "2.6.0",
     "@modelcontextprotocol/ext-tasks": "0.2.3",
     "@modelcontextprotocol/server": "2.6.0",
-    "@node-saml/node-saml": "5.2.0",
+    "@node-saml/node-saml": "5.3.0",
     "@opencode/client": "2.7.0",
     "@opencode/plugin": "2.7.0",
     "@types/bun": "1.5.0",
