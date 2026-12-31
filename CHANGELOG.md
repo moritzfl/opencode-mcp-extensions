@@ -7,6 +7,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.4] - 2026-12-31
+
+### Fixed
+
+- Retry temporary version-check failures instead of treating the server as a legacy endpoint, and forward upstream error
+  messages, JSON-RPC codes, and HTTP statuses through the auth proxy.
+- Deliver valid replies from local stdio servers after stray output and fail malformed replies immediately instead of
+  waiting for a timeout.
+- Let a configured server named `browse` replace the automatic browse entry, and skip malformed tool and event entries
+  in proxy schema caching while forwarding lists unchanged.
+
 ## [0.5.3] - 2026-12-30
 
 ### Fixed
@@ -118,7 +129,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Render interactive MCP Apps inside Desktop conversations.
 - Use poll-only and webhook-only MCP Events in OpenCode's native event automations.
 
-[Unreleased]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.5.3...HEAD
+[Unreleased]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.5.4...HEAD
+[0.5.4]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.5.3...v0.5.4
 [0.5.3]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/moritzfl/opencode-mcp-extensions/compare/v0.5.0...v0.5.1
