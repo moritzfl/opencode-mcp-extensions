@@ -80,6 +80,10 @@ repository without publishing.
 Set the repository variable `DRIFT_AGENT` to `copilot` to go back to Copilot cloud agent audits, described below.
 Copilot resolves rebase conflicts in both modes.
 
+Bot commits use Conventional Commits. The fix agent's temporary checkout runs a `prepare-commit-msg` hook before
+publication. It preserves subjects such as `fix(events): handle empty titles` and adds `fix(drift):` to plain subjects.
+Copilot re-authoring applies the same rule, using `docs(drift):` for findings-only commits.
+
 ### Copilot cloud agent mode
 
 The PR description answers why Copilot does or does not recommend merging, one reason per upstream change. Copilot

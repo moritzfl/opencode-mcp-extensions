@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
 import { existsSync, writeFileSync } from "node:fs"
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { test } from "node:test"
@@ -177,7 +177,7 @@ test("description explains upstream changes and this PR before collapsed evidenc
   const commits = parseCommits(
     [
       `${head}\x1fchore(drift): update opencode reference\x1e`,
-      `${next}\x1fAccept empty titles\n\nServers may send them.\n\nCo-authored-by: bot <b@x>\x1e`,
+      `${next}\x1ffix(events): accept empty titles\n\nServers may send them.\n\nCo-authored-by: bot <b@x>\x1e`,
     ].join("\n"),
   )
   const body = renderBody("opencode", report, ["drift/opencode.json", "src/a.ts", "test/a.test.ts"], commits, head)
@@ -251,6 +251,8 @@ test("Copilot task markers are idempotent and preserve the rest of the body", ()
 })
 
 function assertWorkflowDelivery(instructions: string) {
+  assert.match(instructions, /fix\(events\):/)
+  assert.match(instructions, /docs\(drift\): record audit findings/)
   assert.match(instructions, /Delivery contract/)
   assert.match(instructions, /Do not attempt to publish a PR comment with gh or another API/)
   assert.match(instructions, /github-actions\[bot\]-attributed \[Automated Copilot audit\]/)
@@ -563,39 +565,81 @@ test("maintenance rebases a drift branch only when it conflicts, and never pushe
   }
 })
 
-test("Copilot's commits are re-authored as the bot", async () => {
+test("the drift fix workflow formats local commits before gh-aw publishes them", async (t) => {
+  const workflow = await readFile(".github/workflows/drift-fix.md", "utf8")
+  const setup = workflow.match(
+    /mkdir -p "\$evidence\/hooks"[\s\S]*?git config --local core\.hooksPath "\$evidence\/hooks"/,
+  )
+  assert.ok(setup)
+  const dir = await mkdtemp(join(tmpdir(), "drift-fix-"))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" })
+  git("init", "-qb", "main")
+  await cp("scripts", join(dir, "tools"), { recursive: true })
+  await writeFile(join(dir, "package.json"), '{"type":"module"}')
+  execFileSync("bash", ["-euc", setup[0]], { cwd: dir, env: { ...process.env, evidence: dir } })
+
+  const body = "Later polls can skip events.\n\nKeep the original cursor."
+  for (const [subject, expected] of [
+    [
+      "Send the replay age limit only on the first poll resume",
+      "fix(drift): send the replay age limit only on the first poll resume",
+    ],
+    ["MCP replies can be empty", "fix(drift): MCP replies can be empty"],
+    ["Fix(auth):handle broken replies", "fix(auth): handle broken replies"],
+    ["fix(events)!: change polling", "fix(events)!: change polling"],
+    ["docs: explain polling", "docs: explain polling"],
+  ]) {
+    git("commit", "--allow-empty", "--no-verify", "-qm", subject, "-m", body)
+    assert.equal(git("log", "-1", "--format=%B").trimEnd(), `${expected}\n\n${body}`)
+  }
+})
+
+test("Copilot's commits are re-authored as the bot", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "drift-author-"))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  await mkdir(join(dir, "drift"))
   const owner = "1+owner@users.noreply.github.com"
   const copilot = "Co-authored-by: copilot-swe-agent[bot] <198982749+Copilot@users.noreply.github.com>"
   const git = (...args: string[]) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf8" }).trim()
-  const commit = (subject: string, author: string, body = "") => {
-    writeFileSync(`${dir}/${subject}`, subject)
-    git("add", subject)
+  const commit = (subject: string, author: string, body = "", file = "code.ts") => {
+    writeFileSync(join(dir, file), subject)
+    git("add", file)
     git("-c", "user.name=c", "-c", "user.email=c@c", "commit", "-qm", subject, "-m", body, `--author=a <${author}>`)
     return git("rev-parse", "HEAD")
   }
   const log = (head: string) => git("log", "--reverse", "--format=%s|%ae|%ce|%T", `${base}..${head}`).split("\n")
   git("init", "-qb", "main")
   const base = commit("base", "h@h")
-  const reference = commit("reference", "h@h")
+  const reference = commit("reference", "h@h", "", "drift/spec.json")
   assert.equal(reauthor(dir, base, reference, "owner", "bot", "2+bot@x"), reference)
-  commit("audit", owner, copilot)
-  commit("direct", "198982749+Copilot@users.noreply.github.com", `Co-authored-by: me <${owner}>`)
+  commit("Record audit findings", owner, copilot, "drift/spec.json")
+  commit("Handle broken replies", "198982749+Copilot@users.noreply.github.com", `Why.\n\nCo-authored-by: me <${owner}>`)
+  commit("test(auth): cover broken replies", owner, copilot)
   const head = commit("human", "h@h")
   const trees = log(head).map((line) => line.split("|")[3])
 
   const rewritten = reauthor(dir, base, head, "owner", "bot", "2+bot@x")
   assert.deepEqual(
     log(rewritten),
-    ["reference|h@h|c@c", "audit|2+bot@x|2+bot@x", "direct|2+bot@x|2+bot@x", "human|h@h|c@c"].map(
-      (line, i) => `${line}|${trees[i]}`,
-    ),
+    [
+      "reference|h@h|c@c",
+      "docs(drift): record audit findings|2+bot@x|2+bot@x",
+      "fix(drift): handle broken replies|2+bot@x|2+bot@x",
+      "test(auth): cover broken replies|2+bot@x|2+bot@x",
+      "human|h@h|c@c",
+    ].map((line, i) => `${line}|${trees[i]}`),
   )
   // Everything before Copilot's first commit keeps its identity.
-  assert.equal(git("rev-parse", `${rewritten}~3`), reference)
+  assert.equal(git("rev-parse", `${rewritten}~4`), reference)
+  assert.equal(
+    git("log", "-1", "--format=%B", `${rewritten}~2`),
+    `fix(drift): handle broken replies\n\nWhy.\n\n${copilot}`,
+  )
   const messages = git("log", "--format=%B", `${base}..${rewritten}`)
   assert.equal(messages.includes(owner), false)
-  assert.equal(messages.split(copilot).length, 3)
+  assert.equal(messages.split(copilot).length, 4)
   assert.equal(reauthor(dir, base, rewritten, "owner", "bot", "2+bot@x"), rewritten)
 })
 

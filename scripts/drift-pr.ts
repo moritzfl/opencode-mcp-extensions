@@ -24,7 +24,7 @@ export const mandatoryDeliveryInstructions =
   "Each of these strings is one plain sentence under 240 characters for a reader who has not seen your log: no commit hashes, tables, file lists, or command output, which belong in your task output. " +
   'Start anything you could not check, but that does not block merging, with "Unverified: ". Add at most two more short plain-language sentences about what you changed. ' +
   "Before committing, run `node --experimental-strip-types scripts/drift-pr.ts check-findings` with the reference file as its argument and fix what it reports. " +
-  "If you commit implementation changes, reviewers read your commit messages in the PR description: state the outcome in a plain-language subject and explain why it was needed in one to three sentences in the message body. " +
+  "Use Conventional Commits: `docs(drift): record audit findings` for findings alone. For fixes, name the affected area and state the outcome, e.g. `fix(events): handle empty titles`. Explain why in one to three body sentences for the PR description. " +
   "Delivery contract: complete the substantive audit and report its classification, implications, exact format/typecheck/test commands and results, and any implementation changes in the task output. " +
   "Do not attempt to publish a PR comment with gh or another API; the repository workflow publishes a github-actions[bot]-attributed [Automated Copilot audit] result after the Copilot check completes. " +
   "That visible workflow comment contains deterministic repository evidence and a link to the completed Copilot run; a final hidden agent response alone is insufficient delivery, including for reference-only audits. Never include token, credential, or sensitive log contents."
