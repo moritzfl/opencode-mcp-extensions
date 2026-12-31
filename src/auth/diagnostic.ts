@@ -6,7 +6,7 @@ import { message } from "../shared/types.ts"
 import { version } from "../shared/version.ts"
 import { cachedIdentity, SsoSignInRequired } from "./sso.ts"
 import { authExtensions, httpTransport } from "./transport.ts"
-import { catalog, UnsupportedExtension, type upstreams } from "../shared/client.ts"
+import { catalog, retryTransient, UnsupportedExtension, versionNegotiation, type upstreams } from "../shared/client.ts"
 
 function check(extension: string, server: string, stage: string, status: Check["status"], text: string): Check {
   return { extension, server, stage, status, message: text }
@@ -107,16 +107,28 @@ export async function probeAuth(
 
   if (!live || !ready) return checks
 
-  const client = new Client(
-    { name: "opencode-mcp-extensions", version },
-    {
-      versionNegotiation: { mode: "auto" },
-      capabilities: definition.auth ? { extensions: { [authExtensions[definition.auth.type]]: {} } } : {},
-    },
-  )
   const timeout = AbortSignal.any([signal, AbortSignal.timeout(10000)])
+  let client: Client | undefined
   try {
-    await client.connect(httpTransport(definition, { server: ssoTarget, signal: timeout }), { signal: timeout })
+    client = await retryTransient(async () => {
+      const candidate = new Client(
+        { name: "opencode-mcp-extensions", version },
+        {
+          versionNegotiation: versionNegotiation(10000),
+          capabilities: definition.auth ? { extensions: { [authExtensions[definition.auth.type]]: {} } } : {},
+        },
+      )
+      try {
+        await candidate.connect(httpTransport(definition, { server: ssoTarget, signal: timeout }), {
+          signal: timeout,
+          timeout: 10000,
+        })
+        return candidate
+      } catch (error) {
+        await candidate.close().catch(() => {})
+        throw error
+      }
+    }, timeout)
     const tools = client.getServerCapabilities()?.tools ? await catalog(client, timeout) : []
     checks.push(check(extension, server, "mcp", "ok", `Connected; ${tools.length} tools available.`))
   } catch (error) {
@@ -124,7 +136,7 @@ export async function probeAuth(
       check(extension, server, error instanceof SsoSignInRequired ? "identity" : "mcp", "error", message(error)),
     )
   } finally {
-    await client.close().catch(() => {})
+    await client?.close().catch(() => {})
   }
   return checks
 }

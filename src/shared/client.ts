@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto"
 import { resolve } from "node:path"
-import { Client, type ClientCapabilities, type Tool } from "@modelcontextprotocol/client"
+import { setTimeout as sleep } from "node:timers/promises"
+import { Client, SdkErrorCode, type ClientCapabilities, type Tool } from "@modelcontextprotocol/client"
 import type { Plugin } from "@opencode/plugin"
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio"
 import { authExtensions, httpTransport } from "../auth/transport.ts"
 import { env, type Servers } from "./config.ts"
 import { asJson, object, type PermissionCall } from "./types.ts"
+import { SalvagingStdioTransport } from "./stdio.ts"
 
 export function fingerprint(value: unknown) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex")
@@ -19,6 +20,74 @@ export function requireExtension(client: Client, name: string, extension: string
   const declared = client.getServerCapabilities()?.extensions?.[extension]
   if (!declared || declared.revision !== undefined)
     throw new UnsupportedExtension(`${name} does not offer a supported revision of ${extension}.`)
+}
+
+/** The probe is capped at the shorter of 5s and half the startup time, so a silent server fails fast. */
+export function versionNegotiation(startup: number) {
+  return { mode: "auto" as const, probe: { timeoutMs: Math.min(5000, Math.max(1, Math.floor(startup / 2))) } }
+}
+
+export function httpStatus(error: unknown): number | undefined {
+  if (!object(error)) return undefined
+  if (typeof error.status === "number") return error.status
+  if (object(error.data) && typeof error.data.status === "number") return error.data.status
+  return undefined
+}
+
+function codeOf(error: unknown): string | undefined {
+  return object(error) && typeof error.code === "string" ? error.code : undefined
+}
+
+// Fetch reports network failures as a TypeError carrying a system error code: Bun sets it on the TypeError
+// itself, Node's undici on its cause ("fetch failed" with cause ENOTFOUND, UND_ERR_CONNECT_TIMEOUT, ...).
+function networkCode(error: TypeError) {
+  const source = "code" in error ? error : error.cause
+  return source instanceof Object && "code" in source && typeof source.code === "string" ? source.code : undefined
+}
+
+/**
+ * Temporary failures worth a fresh connection attempt: HTTP 408, 429 and 5xx (except 501, which means the
+ * server will never support the request), probe timeouts, and network errors, including wrapped causes.
+ */
+export function transientError(error: unknown): boolean {
+  const seen = new Set<object>()
+  let current: unknown = error
+  while (object(current) && !seen.has(current)) {
+    seen.add(current)
+    const status = httpStatus(current)
+    if (status !== undefined) return status === 408 || status === 429 || (status >= 500 && status !== 501)
+    const code = codeOf(current)
+    if (code === SdkErrorCode.RequestTimeout) return true
+    if (current.name === "TimeoutError") return true
+    if (current instanceof TypeError || current.name === "TypeError")
+      if (code !== undefined || networkCode(current as unknown as TypeError) !== undefined) return true
+    // A failed probe wraps the error it hit; judge the cause it carried.
+    if (current.cause !== undefined) {
+      current = current.cause
+      continue
+    }
+    break
+  }
+  return false
+}
+
+function eraFailure(error: unknown) {
+  const code = codeOf(error)
+  return code === SdkErrorCode.EraNegotiationFailed || code === SdkErrorCode.ConnectionClosed
+}
+
+const retryDelays = [250, 1000]
+
+/** Two more attempts, 250ms and 1s later, while the failure is transient and the signal has not aborted. */
+export async function retryTransient<T>(attempt: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  for (let count = 0; ; count++) {
+    try {
+      return await attempt()
+    } catch (error) {
+      if (count >= retryDelays.length || signal?.aborted || !transientError(error)) throw error
+      await sleep(retryDelays[count], undefined, { signal })
+    }
+  }
 }
 
 export function upstreams(
@@ -45,21 +114,20 @@ export function upstreams(
     return definitions[name]
   }
   const target = (name: string) => `${options.serverPrefix ?? ""}${name}`
-  function connect(name: string, signal: AbortSignal) {
+  function connect(name: string, signal: AbortSignal, legacy = false) {
     const entry = config(name)
     const client = new Client(info, {
-      versionNegotiation: { mode: "auto" },
+      versionNegotiation: legacy ? { mode: "legacy" as const } : versionNegotiation(15000),
       capabilities: advertised(entry),
     })
     const transport =
       "url" in entry
         ? httpTransport(entry, { server: target(name), signal })
-        : new StdioClientTransport({
+        : new SalvagingStdioTransport(name, {
             command: entry.command[0],
             args: entry.command.slice(1),
             cwd: resolve(ctx.location?.directory ?? process.cwd(), entry.cwd ?? "."),
             env: Object.fromEntries((entry.env ?? []).map((name) => [name, env(name)])),
-            stderr: "ignore",
           })
     const connection = (async () => {
       await client.connect(transport, { signal, timeout: 15000 })
@@ -68,20 +136,42 @@ export function upstreams(
     })()
     return { client, connection }
   }
+  async function connectWithRetry(name: string, signal: AbortSignal): Promise<Client> {
+    let legacy = false
+    let retries = 0
+    for (;;) {
+      const { client, connection } = connect(name, signal, legacy)
+      clients.add(client)
+      try {
+        return await connection
+      } catch (error) {
+        clients.delete(client)
+        await client.close().catch(() => {})
+        // A local server that exits on the probe gets one fresh process on the plain handshake,
+        // so a genuine legacy server is reported by the extension check instead of the probe error.
+        if (!legacy && !signal.aborted && !("url" in config(name)) && eraFailure(error)) {
+          legacy = true
+          continue
+        }
+        if (retries >= retryDelays.length || signal.aborted || !transientError(error)) throw error
+        await sleep(retryDelays[retries++], undefined, { signal })
+      }
+    }
+  }
   function get(name: string): Promise<Client> {
     const existing = pending.get(name)
     if (existing) return existing
-    const { client, connection } = connect(name, lifetime.signal)
-    clients.add(client)
-    function forget() {
-      if (pending.get(name) === connection) pending.delete(name)
-      clients.delete(client)
-    }
+    let connection!: Promise<Client>
+    connection = connectWithRetry(name, lifetime.signal).then((client) => {
+      client.onclose = () => {
+        if (pending.get(name) === connection) pending.delete(name)
+        clients.delete(client)
+      }
+      return client
+    })
     pending.set(name, connection)
-    client.onclose = forget
-    connection.catch(async () => {
-      forget()
-      await client.close().catch(() => {})
+    connection.catch(() => {
+      if (pending.get(name) === connection) pending.delete(name)
     })
     return connection
   }
@@ -91,10 +181,11 @@ export function upstreams(
     target,
     info,
     async inspect<T>(name: string, signal: AbortSignal, inspect: (client: Client) => Promise<T>) {
-      const { client, connection } = connect(name, signal)
+      const client = await connectWithRetry(name, signal)
       try {
-        return await inspect(await connection)
+        return await inspect(client)
       } finally {
+        clients.delete(client)
         await client.close().catch(() => {})
       }
     },

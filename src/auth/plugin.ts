@@ -2,7 +2,7 @@ import { fileURLToPath } from "node:url"
 import type { Plugin } from "@opencode/plugin"
 import { Schema as S } from "effect"
 import { registerProbe } from "../shared/diagnostics.ts"
-import { address, auth, serverName, strict, type Auth } from "../shared/config.ts"
+import { address, auth, automaticBrowse, serverName, strict, type Auth } from "../shared/config.ts"
 import { probeAuth } from "./diagnostic.ts"
 import { registerSso } from "./commands.ts"
 
@@ -24,7 +24,8 @@ export function authPlugin(type: Auth["type"]) {
       const proxy = fileURLToPath(new URL("./proxy.js", import.meta.url))
       await ctx.mcp.transform((editor) => {
         for (const name of Object.keys(definitions))
-          if (editor.get(name)) throw new Error(`MCP server name "${name}" is already in use.`)
+          if (editor.get(name) && !(name === "browse" && automaticBrowse(editor.get(name))))
+            throw new Error(`MCP server name "${name}" is already in use.`)
         for (const [name, { url, auth, codemode, protocol }] of Object.entries(definitions)) {
           editor.set(name, {
             type: "local",

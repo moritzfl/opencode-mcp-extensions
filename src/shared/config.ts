@@ -175,3 +175,24 @@ export function env(name: string) {
   if (found) return found.value
   throw new Error(`Missing environment variable ${name}.`)
 }
+
+/**
+ * The host automatically registers a local `browse` server when the browse program is installed.
+ * Its entry is marked as automatic so an explicitly configured plugin server named browse can
+ * replace it, while a server the user configured directly as an MCP server keeps its name.
+ */
+export function automaticBrowse(entry: unknown): boolean {
+  if (!entry || typeof entry !== "object") return false
+  const { type, command, environment } = entry as { type?: unknown; command?: unknown; environment?: unknown }
+  if (
+    environment &&
+    typeof environment === "object" &&
+    (environment as Record<string, unknown>).OPENCODE_BROWSER_RUNTIME === "auto-update"
+  )
+    return type === "local"
+  if (type !== "local" || !Array.isArray(command)) return false
+  const [bin, subcommand] = command
+  if (typeof bin !== "string" || subcommand !== "mcp") return false
+  const base = bin.split(/[\\/]/).pop()?.toLowerCase()
+  return base === "browse" || base === "browse.exe"
+}

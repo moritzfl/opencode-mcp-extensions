@@ -9,8 +9,8 @@ import { Schema as S } from "effect"
 import { probeAuth } from "./auth/diagnostic.ts"
 import { registerSso } from "./auth/commands.ts"
 import { authExtensions, httpTransport } from "./auth/transport.ts"
-import { requireExtension } from "./shared/client.ts"
-import { serverName, strict } from "./shared/config.ts"
+import { requireExtension, retryTransient, versionNegotiation } from "./shared/client.ts"
+import { automaticBrowse, serverName, strict } from "./shared/config.ts"
 import { registerProbe, type Check } from "./shared/diagnostics.ts"
 import { message, object } from "./shared/types.ts"
 import { version } from "./shared/version.ts"
@@ -54,20 +54,30 @@ async function probeEvents(
   const checks = await probeAuth("mcp-events", name, options.upstream, false, signal, `events/${name}`)
   if (!live) return checks
   if (!checks.some((check) => check.status === "error")) {
-    const auth = options.upstream.auth
-    const client = new Client(
-      { name: "opencode-mcp-extensions", version },
-      {
-        versionNegotiation: { mode: "auto" },
-        capabilities: { extensions: { [extension]: {}, ...(auth ? { [authExtensions[auth.type]]: {} } : {}) } },
-      },
-    )
     const timeout = AbortSignal.any([signal, AbortSignal.timeout(10000)])
+    let client: Client | undefined
     try {
-      await client.connect(httpTransport(options.upstream, { server: `events/${name}`, signal: timeout }), {
-        signal: timeout,
-      })
-      requireExtension(client, name, extension)
+      client = await retryTransient(async () => {
+        const auth = options.upstream.auth
+        const candidate = new Client(
+          { name: "opencode-mcp-extensions", version },
+          {
+            versionNegotiation: versionNegotiation(10000),
+            capabilities: { extensions: { [extension]: {}, ...(auth ? { [authExtensions[auth.type]]: {} } : {}) } },
+          },
+        )
+        try {
+          await candidate.connect(httpTransport(options.upstream, { server: `events/${name}`, signal: timeout }), {
+            signal: timeout,
+            timeout: 10000,
+          })
+          requireExtension(candidate, name, extension)
+          return candidate
+        } catch (error) {
+          await candidate.close().catch(() => {})
+          throw error
+        }
+      }, timeout)
       const types = await listEventTypes(client, timeout)
       const modes = [...new Set(types.flatMap((event) => event.delivery))]
       checks.push({
@@ -80,7 +90,7 @@ async function probeEvents(
     } catch (error) {
       checks.push({ extension: "mcp-events", server: name, stage: "events", status: "error", message: message(error) })
     } finally {
-      await client.close().catch(() => {})
+      await client?.close().catch(() => {})
     }
   }
   const status = await readStatus(statusFile)
@@ -158,7 +168,8 @@ export default {
     const relay = fileURLToPath(new URL("./relay.js", import.meta.url))
     await ctx.mcp.transform((editor) => {
       for (const name of Object.keys(config))
-        if (editor.get(name)) throw new Error(`MCP server name "${name}" is already in use.`)
+        if (editor.get(name) && !(name === "browse" && automaticBrowse(editor.get(name))))
+          throw new Error(`MCP server name "${name}" is already in use.`)
       for (const [name, options] of Object.entries(config)) {
         editor.set(name, {
           type: "local",
