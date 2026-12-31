@@ -1,9 +1,11 @@
 import assert from "node:assert/strict"
-import { test } from "node:test"
+import { spawn } from "node:child_process"
+import { createInterface } from "node:readline"
+import { test, type TestContext } from "node:test"
 import { generateKeyPairSync, randomBytes } from "node:crypto"
 import type { Auth } from "../src/shared/config.ts"
 import { authExtensions } from "../src/auth/transport.ts"
-import { body, discovery, distFile, http, json, mcp, prefix, stdio } from "./helpers.ts"
+import { body, context, discovery, distFile, http, json, mcp, prefix, stdio } from "./helpers.ts"
 
 for (const kind of ["secret", "jwt", "enterprise"]) {
   test(`auth proxy (${kind}): issuer discovery, token renewal and native tool result`, async (t) => {
@@ -110,3 +112,160 @@ for (const kind of ["secret", "jwt", "enterprise"]) {
     )
   })
 }
+
+async function proxyFixture(t: TestContext, limited: boolean) {
+  let discovers = 0
+  let grants = 0
+  let current = ""
+  const auth = await http(t, async (req, res) => {
+    if (req.method === "GET")
+      return json(res, {
+        issuer: auth,
+        token_endpoint: `${auth}/token`,
+        authorization_endpoint: `${auth}/authorize`,
+        response_types_supported: ["code"],
+        token_endpoint_auth_methods_supported: ["client_secret_basic"],
+      })
+    await body(req)
+    grants++
+    current = `fixture-${grants}`
+    json(res, { access_token: current, token_type: "Bearer", expires_in: 120 })
+  })
+  const url = await http(t, async (req, res) => {
+    if (req.url?.startsWith("/.well-known")) return json(res, { resource: `${url}/mcp`, authorization_servers: [auth] })
+    if (!current || req.headers.authorization !== `Bearer ${current}`)
+      return json(res, {}, 401, {
+        "www-authenticate": `Bearer resource_metadata="${url}/.well-known/oauth-protected-resource"`,
+      })
+    const { id, method } = JSON.parse(await body(req)) as { id?: unknown; method?: string }
+    if (id === undefined) {
+      res.writeHead(202).end()
+      return
+    }
+    if (method === "server/discover") {
+      discovers++
+      if (limited || discovers === 1) return json(res, { error: "slow down" }, 429)
+      return json(res, {
+        jsonrpc: "2.0",
+        id,
+        result: {
+          resultType: "complete",
+          ttlMs: 10000,
+          cacheScope: "private",
+          ...discovery({ [authExtensions["client-credentials"]]: {} }),
+        },
+      })
+    }
+    if (method === "tools/list")
+      return json(res, {
+        jsonrpc: "2.0",
+        id,
+        result: {
+          resultType: "complete",
+          ttlMs: 10000,
+          cacheScope: "private",
+          tools: [{ name: "hello", inputSchema: { type: "object" } }],
+        },
+      })
+    return json(res, { jsonrpc: "2.0", id, error: { code: -32601, message: "Unknown method" } })
+  })
+  const config: Auth = {
+    type: "client-credentials",
+    issuer: auth,
+    clientId: "test-app",
+    secretEnv: "PROXY_RETRY_SECRET",
+  }
+  return { url, config, discovers: () => discovers }
+}
+
+test("auth proxy retries a temporary upstream version-check failure", async (t) => {
+  const previous = process.env.PROXY_RETRY_SECRET
+  process.env.PROXY_RETRY_SECRET = randomBytes(24).toString("base64")
+  t.after(() => {
+    if (previous === undefined) delete process.env.PROXY_RETRY_SECRET
+    else process.env.PROXY_RETRY_SECRET = previous
+  })
+  const fixture = await proxyFixture(t, false)
+  const client = await stdio(t, distFile("proxy.js"), "OPENCODE_MCP_AUTH_CONFIG", {
+    url: `${fixture.url}/mcp`,
+    auth: fixture.config,
+  })
+  assert.equal((await client.listTools()).tools[0].name, "hello")
+  assert.equal(fixture.discovers(), 2)
+})
+
+test("auth proxy keeps the upstream status in a version-check error reply", async (t) => {
+  const previous = process.env.PROXY_RETRY_SECRET
+  process.env.PROXY_RETRY_SECRET = randomBytes(24).toString("base64")
+  t.after(() => {
+    if (previous === undefined) delete process.env.PROXY_RETRY_SECRET
+    else process.env.PROXY_RETRY_SECRET = previous
+  })
+  const fixture = await proxyFixture(t, true)
+  const child = spawn(process.execPath, [distFile("proxy.js")], {
+    env: {
+      ...process.env,
+      OPENCODE_MCP_AUTH_CONFIG: JSON.stringify({ url: `${fixture.url}/mcp`, auth: fixture.config }),
+    },
+    stdio: "pipe",
+  })
+  t.after(() => child.kill())
+  const response = new Promise<Record<string, { code: number; message: string; data?: Record<string, unknown> }>>(
+    (resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("Timed out waiting for the proxy reply.")), 10000)
+      createInterface({ input: child.stdout }).once("line", (line) => {
+        clearTimeout(timer)
+        resolve(JSON.parse(line) as never)
+      })
+    },
+  )
+  child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "server/discover", params: {} }) + "\n")
+  const reply = await response
+  assert.equal(fixture.discovers(), 3)
+  assert.equal(reply.error.data?.status, 429)
+  assert.match(reply.error.message, /429/)
+  assert.match(JSON.stringify(reply.error.data), /slow down/)
+})
+
+test("an auth server named browse replaces the automatic browse server", async (t) => {
+  const automatic = {
+    type: "local",
+    command: ["/usr/local/bin/browse", "mcp"],
+    cwd: "/home/test",
+    pool: true,
+    environment: { OPENCODE_BROWSER_RUNTIME: "auto-update" },
+  }
+  const options = {
+    "client-credentials": {
+      servers: {
+        browse: {
+          url: "https://tools.example.com/mcp",
+          auth: {
+            type: "client-credentials",
+            issuer: "https://auth.example.com",
+            clientId: "test-client",
+            secretEnv: "TEST_BROWSE_SECRET",
+          },
+        },
+      },
+    },
+  }
+  const replaced = context(options)
+  replaced.servers.set("browse", automatic)
+  t.after(await replaced.load())
+  assert.match(String((replaced.servers.get("browse") as { command: string[] }).command[1]), /proxy\.js$/)
+
+  const direct = { type: "remote", url: "https://example.com/mcp" }
+  const configured = context(options)
+  configured.servers.set("browse", direct)
+  t.after(await configured.load())
+  const status = JSON.parse(await configured.run("mcp_extensions_status", {})) as {
+    failed: { extension: string; error: string }[]
+  }
+  assert.deepEqual(
+    status.failed.map(({ extension }) => extension),
+    ["client-credentials"],
+  )
+  assert.match(status.failed[0].error, /already in use/)
+  assert.deepEqual(configured.servers.get("browse"), direct)
+})

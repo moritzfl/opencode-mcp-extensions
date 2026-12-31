@@ -4,7 +4,7 @@ import type { Json } from "../src/shared/types.ts"
 import tasks from "../src/tasks.ts"
 import { questionAnswer, questionForm, requestCode } from "../src/tasks/choices.ts"
 import type { PendingForms, TaskForm, TaskSummary } from "../src/tasks/rpc.ts"
-import { context, discovery, http, McpError, mcp, prefix, until } from "./helpers.ts"
+import { body, context, discovery, http, json, McpError, mcp, prefix, until } from "./helpers.ts"
 
 const labels = { yes: "Yes", no: "No" }
 
@@ -62,6 +62,108 @@ test("live Tasks probe checks protocol support and tools, including local comman
     JSON.stringify(status.checks),
   )
   assert.match(capability[2].message, /requires MCP 2026-07-28/)
+})
+
+test("live Tasks probe retries a temporary version-check failure", async (t) => {
+  const complete = { resultType: "complete", ttlMs: 10000, cacheScope: "private" }
+  const attempts: Record<string, number> = {}
+  const url = await http(t, async (req, res) => {
+    if (req.method !== "POST") {
+      res.writeHead(405).end()
+      return
+    }
+    const { id, method } = JSON.parse(await body(req)) as { id?: unknown; method?: string }
+    if (id === undefined) {
+      res.writeHead(202).end()
+      return
+    }
+    if (method === "server/discover") {
+      const key = req.url ?? ""
+      attempts[key] = (attempts[key] ?? 0) + 1
+      if (req.url === "/limited" || attempts[key] === 1) return json(res, { error: "slow down" }, 429)
+      return json(res, {
+        jsonrpc: "2.0",
+        id,
+        result: { ...complete, ...discovery({ [prefix + "tasks"]: {} }) },
+      })
+    }
+    if (method === "tools/list")
+      return json(res, {
+        jsonrpc: "2.0",
+        id,
+        result: { ...complete, tools: [{ name: "report", inputSchema: { type: "object" } }] },
+      })
+    return json(res, { jsonrpc: "2.0", id, error: { code: -32601, message: "Unknown method" } })
+  })
+  const ctx = context({
+    tasks: {
+      servers: {
+        flaky: { url: `${url}/flaky` },
+        limited: { url: `${url}/limited` },
+      },
+    },
+  })
+  t.after(await ctx.load())
+  const status = JSON.parse(await ctx.run("mcp_extensions_status", { probe: true }))
+  const capability = status.checks.filter(({ stage }: { stage: string }) => stage === "capability" || stage === "mcp")
+  assert.deepEqual(
+    capability.map(({ server, status }: { server: string; status: string }) => [server, status]),
+    [
+      ["flaky", "ok"],
+      ["limited", "error"],
+    ],
+    JSON.stringify(status.checks),
+  )
+  assert.match(capability[1].message, /429/)
+  assert.deepEqual(attempts, { "/flaky": 2, "/limited": 3 })
+})
+
+test("local Tasks probe salvages a reply after stray output and settles a malformed reply", async (t) => {
+  const available = { tools: [{ name: "report", inputSchema: { type: "object" } }] }
+  const modern = discovery({ [prefix + "tasks"]: {} })
+  const noisy = `
+    const input = require("node:readline").createInterface({ input: process.stdin });
+    const replies = ${JSON.stringify({ "server/discover": modern, "tools/list": available })};
+    input.on("line", (line) => {
+      const request = JSON.parse(line);
+      if (!(request.method in replies)) return;
+      const reply = JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { resultType: "complete", ttlMs: 10000, cacheScope: "private", ...replies[request.method] },
+      });
+      console.log(request.method === "server/discover" ? "noise " + reply : reply);
+    });
+  `
+  const broken = `
+    const input = require("node:readline").createInterface({ input: process.stdin });
+    input.on("line", (line) => {
+      const request = JSON.parse(line);
+      console.log('{"jsonrpc":"2.0","id":' + JSON.stringify(request.id) + ',"result":');
+    });
+  `
+  const ctx = context({
+    tasks: {
+      servers: {
+        noisy: { command: [process.execPath, "-e", noisy] },
+        broken: { command: [process.execPath, "-e", broken] },
+      },
+    },
+  })
+  t.after(await ctx.load())
+  const started = Date.now()
+  const status = JSON.parse(await ctx.run("mcp_extensions_status", { probe: true }))
+  assert.ok(Date.now() - started < 10000, "the malformed reply settled without waiting for a timeout")
+  const capability = status.checks.filter(({ stage }: { stage: string }) => stage === "capability" || stage === "mcp")
+  assert.deepEqual(
+    capability.map(({ server, status }: { server: string; status: string }) => [server, status]),
+    [
+      ["noisy", "ok"],
+      ["broken", "error"],
+    ],
+    JSON.stringify(status.checks),
+  )
+  assert.match(capability[1].message, /invalid reply|parse/i)
 })
 
 test("durable task: detach, restore, human input, completion and session isolation", async (t) => {

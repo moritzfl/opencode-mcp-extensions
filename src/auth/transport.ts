@@ -92,7 +92,7 @@ export function httpTransport(config: Remote, options: TransportOptions = {}) {
   }
   // Discovery documents are remote input. Even an issuer stamp must not allow a
   // forged metadata document to send client secrets to the resource server.
-  const fetchFn: FetchLike = (input, init = {}) => {
+  const fetchFn: FetchLike = async (input, init = {}) => {
     const target = endpoint(input instanceof Request ? input.url : input.toString())
     const method = init.method ?? "GET"
     const isMcp = target.href === url.href
@@ -107,7 +107,30 @@ export function httpTransport(config: Remote, options: TransportOptions = {}) {
       options.signal && requestSignal
         ? AbortSignal.any([options.signal, requestSignal])
         : (options.signal ?? requestSignal)
-    return fetch(input, { ...init, redirect: "error", signal })
+    const response = await fetch(input, { ...init, redirect: "error", signal })
+    // A 408 or 429 answer to the version probe is a temporary failure, not evidence of a legacy server.
+    // The SDK probe classifies statuses under 500 as legacy, so surface it as a failed probe instead and
+    // let the caller retry the connection. Other requests keep the real HTTP error from the transport.
+    if (isMcp && (response.status === 408 || response.status === 429) && discover(init.body)) {
+      const text = await response.text().catch(() => "")
+      throw Object.assign(
+        new TypeError(
+          `Version negotiation failed: the server answered the probe with HTTP ${response.status}${text ? `: ${text.slice(0, 1000)}` : ""}`,
+        ),
+        { status: response.status, data: { status: response.status, text } },
+      )
+    }
+    return response
+  }
+  function discover(body: unknown) {
+    if (typeof body !== "string") return false
+    try {
+      const parsed: unknown = JSON.parse(body)
+      const message = Array.isArray(parsed) ? parsed[0] : parsed
+      return !!message && typeof message === "object" && "method" in message && message.method === "server/discover"
+    } catch {
+      return false
+    }
   }
   return new StreamableHTTPClientTransport(url, {
     ...(config.auth ? { authProvider: provider(config.auth, fetchFn, options) } : {}),

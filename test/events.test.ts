@@ -152,6 +152,37 @@ async function rawRelay(t: TestContext, url: string) {
   }
 }
 
+test("an events server named browse replaces the automatic browse server", async (t) => {
+  const automatic = {
+    type: "local",
+    command: ["/usr/local/bin/browse", "mcp"],
+    cwd: "/home/test",
+    pool: true,
+    environment: { OPENCODE_BROWSER_RUNTIME: "auto-update" },
+  }
+  const options = { events: { servers: { browse: { upstream: { url: "https://tools.example.com/mcp" } } } } }
+  const replaced = context(options)
+  replaced.servers.set("browse", automatic)
+  t.after(await replaced.load())
+  const entry = replaced.servers.get("browse") as { command: string[]; environment?: Record<string, string> }
+  assert.match(String(entry.command[1]), /relay\.js$/)
+  assert.equal(entry.environment?.OPENCODE_MCP_EVENTS_SERVER, "events/browse")
+
+  const direct = { type: "remote", url: "https://example.com/mcp" }
+  const configured = context(options)
+  configured.servers.set("browse", direct)
+  t.after(await configured.load())
+  const status = JSON.parse(await configured.run("mcp_extensions_status", {})) as {
+    failed: { extension: string; error: string }[]
+  }
+  assert.deepEqual(
+    status.failed.map(({ extension }) => extension),
+    ["events"],
+  )
+  assert.match(status.failed[0].error, /already in use/)
+  assert.deepEqual(configured.servers.get("browse"), direct)
+})
+
 test("status probe lists upstream event types", async (t) => {
   const url = await http(t, (req, res) =>
     mcp(req, res, (method, params) => {

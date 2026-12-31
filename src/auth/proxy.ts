@@ -5,7 +5,8 @@ import {
 } from "@modelcontextprotocol/client"
 import { Schema as S } from "effect"
 import { remote, strict, env } from "../shared/config.ts"
-import { object } from "../shared/types.ts"
+import { httpStatus, retryTransient } from "../shared/client.ts"
+import { message, object } from "../shared/types.ts"
 import { authExtensions, httpTransport } from "./transport.ts"
 import { argumentHeaders, headerValue } from "../shared/headers.ts"
 import { SsoSignInRequired } from "./sso.ts"
@@ -22,6 +23,27 @@ const events = new Map<string, unknown>()
 function advertise(value: unknown) {
   const caps = object(value) ? value : {}
   return { ...caps, extensions: { ...(object(caps.extensions) ? caps.extensions : {}), [extension]: {} } }
+}
+
+function replyError(error: unknown) {
+  if (error instanceof SsoSignInRequired) return { code: -32603, message: error.message }
+  const status = httpStatus(error)
+  const numeric =
+    object(error) && typeof error.code === "number" && Number.isInteger(error.code) ? error.code : undefined
+  const data: Record<string, unknown> = {}
+  if (object(error) && object(error.data)) Object.assign(data, error.data)
+  if (status !== undefined) data.status = status
+  if (object(error) && typeof error.code === "string" && data.code === undefined) data.code = error.code
+  const text = message(error)
+  return {
+    code: numeric ?? -32603,
+    message: text
+      ? status !== undefined && !text.includes(String(status))
+        ? `${text} (HTTP ${status})`
+        : text
+      : "Upstream MCP request failed. Check endpoint, issuer and credential configuration.",
+    ...(Object.keys(data).length ? { data } : {}),
+  }
 }
 
 // Pass both directions through intact. OpenCode owns request IDs, permissions and version negotiation.
@@ -55,19 +77,17 @@ downstream.onmessage = async (message) => {
         Object.assign(headers, argumentHeaders(schema, params.arguments ?? {}))
       if (isEvent) headers["Mcp-Name"] = headerValue(params.name)
     }
-    await upstream.send(message, { requestSignal: controller.signal, headers })
+    const send = () => upstream.send(message, { requestSignal: controller.signal, headers })
+    // The host retries temporary version-check failures on direct connections; do the same here before
+    // replying, so a transient upstream answer is not mistaken for an old-style server.
+    if (method === "server/discover" && request) await retryTransient(send, controller.signal)
+    else await send()
   } catch (error) {
     if (request && pending.delete(message.id)) {
       await downstream.send({
         jsonrpc: "2.0",
         id: message.id,
-        error: {
-          code: -32603,
-          message:
-            error instanceof SsoSignInRequired
-              ? error.message
-              : "Upstream MCP request failed. Check endpoint, issuer and credential configuration.",
-        },
+        error: replyError(error),
       })
     }
   }
