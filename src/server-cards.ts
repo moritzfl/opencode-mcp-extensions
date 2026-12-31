@@ -2,7 +2,7 @@ import type { Plugin } from "@opencode/plugin"
 import { Schema as S } from "effect"
 import { fromJsonSchema } from "@modelcontextprotocol/client"
 import { createHash } from "node:crypto"
-import { address, endpoint, env, envName, serverName, strict, text } from "./shared/config.ts"
+import { address, automaticBrowse, endpoint, env, envName, serverName, strict, text } from "./shared/config.ts"
 import { registerProbe, type Check } from "./shared/diagnostics.ts"
 import { object, message, type Json } from "./shared/types.ts"
 
@@ -233,11 +233,14 @@ export default {
     } while (after)
     await ctx.mcp.transform((editor) => {
       for (const [name, config] of registrations) {
-        if (editor.get(name)) throw new Error(`MCP server name "${name}" is already in use.`)
+        if (editor.get(name) && !(name === "browse" && automaticBrowse(editor.get(name))))
+          throw new Error(`MCP server name "${name}" is already in use.`)
         editor.set(name, config)
       }
-      // User configuration owns the name if added after a discovery command.
-      for (const [name, config] of saved) if (!editor.get(name)) editor.set(name, config)
+      // User configuration owns the name if added after a discovery command, unless it is the
+      // automatic browse entry, which a saved selection replaces.
+      for (const [name, config] of saved)
+        if (!editor.get(name) || (name === "browse" && automaticBrowse(editor.get(name)))) editor.set(name, config)
     })
     const changing = new Set<string>()
     await ctx.command.transform((editor) => {
@@ -251,8 +254,18 @@ export default {
           if (changing.has(name)) throw new Error(`Already changing ${name}.`)
           changing.add(name)
           try {
-            if ((await ctx.mcp.list()).data.some((server) => server.name === name))
-              throw new Error(`MCP server name "${name}" is already in use.`)
+            if ((await ctx.mcp.list()).data.some((server) => server.name === name)) {
+              // The server list reports names only, so read the current entry through an editor
+              // to tell the automatic browse server from a configured one.
+              let replaceable = false
+              if (name === "browse") {
+                const registration = await ctx.mcp.transform((editor) => {
+                  replaceable = automaticBrowse(editor.get(name))
+                })
+                await registration.dispose()
+              }
+              if (!replaceable) throw new Error(`MCP server name "${name}" is already in use.`)
+            }
             const cards = await lookup(key)
             const remote = cards.find((c) => c.name === cardName)?.remotes?.[Number(index)]
             if (!remote || remote.url.includes("{") || remote.headers?.some((h) => h.isRequired || h.value))

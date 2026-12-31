@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
 import { test } from "node:test"
 import { connection, discover, redactCardSecrets } from "../src/server-cards.ts"
 import type { Json } from "../src/shared/types.ts"
@@ -165,4 +166,98 @@ test("card rollback surfaces storage errors and keeps saved state consistent", a
 
   await ctx.command("mcp-card-forget", "chosen")
   assert.equal(store.size, 0)
+})
+
+test("a card server named browse replaces the automatic browse server", async (t) => {
+  const card = {
+    $schema: "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json",
+    name: "org.example/one",
+    version: "1",
+    description: "Example",
+    remotes: [{ type: "streamable-http", url: "https://reports.example.com/mcp" }],
+  }
+  const url = await http(t, (_req, res) => json(res, card))
+  const automatic = {
+    type: "local",
+    command: ["/usr/local/bin/browse", "mcp"],
+    cwd: "/home/test",
+    pool: true,
+    environment: { OPENCODE_BROWSER_RUNTIME: "auto-update" },
+  }
+  const direct = { type: "remote", url: "https://example.com/mcp" }
+  const options = {
+    "server-cards": {
+      sources: { test: { type: "card", url: `${url}/card` } },
+      servers: {
+        browse: { source: "test", name: "org.example/one", endpoint: "https://reports.example.com/mcp" },
+      },
+    },
+  }
+  const replaced = context(options)
+  replaced.servers.set("browse", automatic)
+  t.after(await replaced.load())
+  assert.deepEqual(replaced.servers.get("browse"), { type: "remote", url: "https://reports.example.com/mcp" })
+
+  const configured = context(options)
+  configured.servers.set("browse", direct)
+  t.after(await configured.load())
+  const status = JSON.parse(await configured.run("mcp_extensions_status", {})) as {
+    failed: { extension: string; error: string }[]
+  }
+  assert.deepEqual(
+    status.failed.map(({ extension }) => extension),
+    ["server-cards"],
+  )
+  assert.match(status.failed[0].error, /already in use/)
+  assert.deepEqual(configured.servers.get("browse"), direct)
+
+  const prefix = `selection:${createHash("sha256")
+    .update(JSON.stringify([process.cwd(), undefined]))
+    .digest("hex")}:`
+  const savedStore = new Map<string, Json>([[prefix + "browse", { url: "https://saved.example.com/mcp" }]])
+  const saved = context({ "server-cards": {} }, savedStore)
+  saved.servers.set("browse", automatic)
+  t.after(await saved.load())
+  assert.deepEqual(saved.servers.get("browse"), { type: "remote", url: "https://saved.example.com/mcp" })
+
+  const ownedStore = new Map<string, Json>([[prefix + "browse", { url: "https://saved.example.com/mcp" }]])
+  const owned = context({ "server-cards": {} }, ownedStore)
+  owned.servers.set("browse", direct)
+  t.after(await owned.load())
+  assert.deepEqual(owned.servers.get("browse"), direct)
+})
+
+test("connecting a card named browse replaces the automatic browse server", async (t) => {
+  const card = {
+    $schema: "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json",
+    name: "org.example/one",
+    version: "1",
+    description: "Example",
+    remotes: [{ type: "streamable-http", url: "https://reports.example.com/mcp" }],
+  }
+  const url = await http(t, (_req, res) => json(res, card))
+  const automatic = {
+    type: "local",
+    command: ["/usr/local/bin/browse", "mcp"],
+    cwd: "/home/test",
+    pool: true,
+    environment: { OPENCODE_BROWSER_RUNTIME: "auto-update" },
+  }
+  const direct = { type: "remote", url: "https://example.com/mcp" }
+  const options = { "server-cards": { sources: { test: { type: "card", url: `${url}/card` } } } }
+
+  const replacedStore = new Map<string, Json>()
+  const replaced = context(options, replacedStore)
+  replaced.servers.set("browse", automatic)
+  t.after(await replaced.load())
+  await replaced.command("mcp-card-connect", "browse test org.example/one")
+  assert.equal(replacedStore.size, 1)
+  assert.match(replaced.messages[0].text, /Registered MCP server browse/)
+
+  const configuredStore = new Map<string, Json>()
+  const configured = context(options, configuredStore)
+  configured.servers.set("browse", direct)
+  t.after(await configured.load())
+  await assert.rejects(configured.command("mcp-card-connect", "browse test org.example/one"), /already in use/)
+  assert.equal(configuredStore.size, 0)
 })
