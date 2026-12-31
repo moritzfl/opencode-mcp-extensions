@@ -46,6 +46,14 @@ function replyError(error: unknown) {
   }
 }
 
+// The host skips malformed list entries itself, so cache only entries it would keep and
+// forward every list unchanged for the host to filter.
+function cacheSchemas(target: Map<string, unknown>, entries: unknown[]) {
+  for (const entry of entries)
+    if (object(entry) && typeof entry.name === "string" && entry.name && object(entry.inputSchema))
+      target.set(entry.name, entry.inputSchema)
+}
+
 // Pass both directions through intact. OpenCode owns request IDs, permissions and version negotiation.
 downstream.onmessage = async (message) => {
   const request = "method" in message && "id" in message
@@ -98,10 +106,8 @@ upstream.onmessage = async (message) => {
     const result = "result" in message ? message.result : undefined
     if (entry?.method === "initialize" && typeof result?.protocolVersion === "string")
       upstream.setProtocolVersion(result.protocolVersion)
-    if (entry?.method === "tools/list" && Array.isArray(result?.tools))
-      for (const tool of result.tools) tools.set(tool.name, tool.inputSchema)
-    if (entry?.method === "events/list" && Array.isArray(result?.events))
-      for (const event of result.events) events.set(event.name, event.inputSchema)
+    if (entry?.method === "tools/list" && Array.isArray(result?.tools)) cacheSchemas(tools, result.tools)
+    if (entry?.method === "events/list" && Array.isArray(result?.events)) cacheSchemas(events, result.events)
     pending.delete(message.id)
   }
   await downstream.send(message)

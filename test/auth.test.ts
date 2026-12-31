@@ -113,7 +113,12 @@ for (const kind of ["secret", "jwt", "enterprise"]) {
   })
 }
 
-async function proxyFixture(t: TestContext, limited: boolean) {
+async function proxyFixture(
+  t: TestContext,
+  limited: boolean,
+  listedTools: unknown[] = [{ name: "hello", inputSchema: { type: "object" } }],
+  listedEvents: unknown[] = [],
+) {
   let discovers = 0
   let grants = 0
   let current = ""
@@ -164,7 +169,29 @@ async function proxyFixture(t: TestContext, limited: boolean) {
           resultType: "complete",
           ttlMs: 10000,
           cacheScope: "private",
-          tools: [{ name: "hello", inputSchema: { type: "object" } }],
+          tools: listedTools,
+        },
+      })
+    if (method === "events/list")
+      return json(res, {
+        jsonrpc: "2.0",
+        id,
+        result: {
+          resultType: "complete",
+          ttlMs: 10000,
+          cacheScope: "private",
+          events: listedEvents,
+        },
+      })
+    if (method === "tools/call")
+      return json(res, {
+        jsonrpc: "2.0",
+        id,
+        result: {
+          resultType: "complete",
+          ttlMs: 10000,
+          cacheScope: "private",
+          content: [{ type: "text", text: "hello" }],
         },
       })
     return json(res, { jsonrpc: "2.0", id, error: { code: -32601, message: "Unknown method" } })
@@ -225,6 +252,70 @@ test("auth proxy keeps the upstream status in a version-check error reply", asyn
   assert.equal(reply.error.data?.status, 429)
   assert.match(reply.error.message, /429/)
   assert.match(JSON.stringify(reply.error.data), /slow down/)
+})
+
+test("auth proxy forwards malformed tool and event list entries without exiting", async (t) => {
+  const previous = process.env.PROXY_RETRY_SECRET
+  process.env.PROXY_RETRY_SECRET = randomBytes(24).toString("base64")
+  t.after(() => {
+    if (previous === undefined) delete process.env.PROXY_RETRY_SECRET
+    else process.env.PROXY_RETRY_SECRET = previous
+  })
+  const listedTools: unknown[] = [
+    null,
+    "malformed",
+    { inputSchema: { type: "object" } },
+    { name: "noschema" },
+    { name: 42, inputSchema: { type: "object" } },
+    { name: "hello", inputSchema: { type: "object" } },
+  ]
+  const listedEvents: unknown[] = [null, { name: "ready", inputSchema: { type: "object" } }, "malformed"]
+  const fixture = await proxyFixture(t, false, listedTools, listedEvents)
+  const child = spawn(process.execPath, [distFile("proxy.js")], {
+    env: {
+      ...process.env,
+      OPENCODE_MCP_AUTH_CONFIG: JSON.stringify({ url: `${fixture.url}/mcp`, auth: fixture.config }),
+    },
+    stdio: "pipe",
+  })
+  t.after(() => child.kill())
+  let stderr = ""
+  child.stderr.on("data", (chunk: Buffer) => {
+    stderr += chunk.toString()
+  })
+  const queued: string[] = []
+  const waiters: ((line: string) => void)[] = []
+  createInterface({ input: child.stdout }).on("line", (line) => {
+    const waiter = waiters.shift()
+    if (waiter) waiter(line)
+    else queued.push(line)
+  })
+  type Reply = { result?: { tools?: unknown; events?: unknown; content?: unknown }; error?: unknown }
+  async function request(id: number, method: string, params: Record<string, unknown>): Promise<Reply> {
+    const queuedLine = queued.shift()
+    const next =
+      queuedLine !== undefined ? Promise.resolve(queuedLine) : new Promise<string>((resolve) => waiters.push(resolve))
+    let timer: NodeJS.Timeout | undefined
+    const timeout = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error(`Timed out waiting for the proxy reply. ${stderr}`)), 10000)
+    })
+    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n")
+    try {
+      return JSON.parse(await Promise.race([next, timeout])) as Reply
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  const discovered = await request(1, "server/discover", {})
+  assert.equal(discovered.error, undefined, JSON.stringify(discovered))
+  const toolsReply = await request(2, "tools/list", {})
+  assert.deepEqual(toolsReply.result?.tools, listedTools)
+  const eventsReply = await request(3, "events/list", {})
+  assert.deepEqual(eventsReply.result?.events, listedEvents)
+  const callReply = await request(4, "tools/call", { name: "hello", arguments: {} })
+  assert.deepEqual(callReply.result?.content, [{ type: "text", text: "hello" }])
+  assert.equal(child.exitCode, null)
 })
 
 test("an auth server named browse replaces the automatic browse server", async (t) => {
