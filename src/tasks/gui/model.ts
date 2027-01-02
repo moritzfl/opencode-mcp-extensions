@@ -1,6 +1,15 @@
 import { questionAnswer, questionForm, type BooleanLabels } from "../choices.ts"
 import { FORM_SOURCE, type PendingForms, type TaskForm, type TaskSummary } from "../shared.ts"
-import { createClient, HostError, isFormError, message, type Client, type NativeForm, type Scope } from "./client.ts"
+import {
+  createClient,
+  HostError,
+  isFormError,
+  isSessionNotFound,
+  message,
+  type Client,
+  type NativeForm,
+  type Scope,
+} from "./client.ts"
 
 export type ModelServices = {
   Server: ServerService
@@ -53,6 +62,7 @@ export function createModel(ctx: WindowContext, services: ModelServices, session
   let listQueued = false
   let syncRunning = false
   let syncQueued = false
+  let initialSync = true
   let retry: number | undefined
   let retryDelay = 3000
   let warned = false
@@ -154,6 +164,7 @@ export function createModel(ctx: WindowContext, services: ModelServices, session
     updateForms(wanted)
     const existing = await rpc.forms(session.id, at)
     if (!current(gen, at)) return
+    initialSync = false
 
     const wantedRows = new Map(wanted.forms.map((row) => [row.form.id, row]))
     const existingRows = new Map(existing.map((row) => [row.id, row]))
@@ -298,7 +309,11 @@ export function createModel(ctx: WindowContext, services: ModelServices, session
         retryDelay = 3000
       } catch (error) {
         if (!current(gen, at)) return
-        if (!warned) {
+        // OpenCode can route a new session before the service creates it.
+        // Give that first lookup one quiet retry, keeping the usual backoff.
+        const starting = initialSync && isSessionNotFound(error, session.id)
+        initialSync = false
+        if (!warned && !starting) {
           warned = true
           services.Toast.Error("Couldn’t sync the MCP task form", `${message(error)} Retrying shortly.`)
         }

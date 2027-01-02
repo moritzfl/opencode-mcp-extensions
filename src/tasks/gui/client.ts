@@ -13,6 +13,7 @@ export class HostError extends Error {
   readonly status: number
   readonly type?: string
   readonly tag?: string
+  readonly sessionID?: string
   readonly body: unknown
 
   constructor(message: string, response: ServerResponse, body: unknown) {
@@ -24,6 +25,7 @@ export class HostError extends Error {
     const detail = recordBody && record(recordBody.error) ? recordBody.error : recordBody
     this.type = string(detail?.type)
     this.tag = string(detail?._tag)
+    this.sessionID = string(detail?.sessionID)
   }
 }
 
@@ -57,6 +59,15 @@ export function responseError(response: ServerResponse, fallback: string): HostE
 
 export function isRpcUnavailable(error: unknown): boolean {
   return error instanceof HostError && (error.type === "rpc.unavailable" || error.type === "rpc.method_not_found")
+}
+
+export function isSessionNotFound(error: unknown, sessionID: string): boolean {
+  return (
+    error instanceof HostError &&
+    error.status === 404 &&
+    error.tag === "SessionNotFoundError" &&
+    error.sessionID === sessionID
+  )
 }
 
 export function isFormError(error: unknown, tag: "FormNotFoundError" | "FormAlreadySettledError"): boolean {

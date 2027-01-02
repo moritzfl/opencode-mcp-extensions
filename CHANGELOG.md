@@ -7,6 +7,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- Retry the first MCP Tasks form lookup silently if the shared service is still creating the session.
+
 ## [0.5.4] - 2026-12-31
 
 ### Fixed

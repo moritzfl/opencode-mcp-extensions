@@ -17,6 +17,11 @@ import {
 const labels = { yes: "Yes", no: "No" }
 const plain = (value: unknown) => JSON.parse(JSON.stringify(value))
 const noContent = (): MockResponse => ({ ok: true, status: 204, text: "" })
+const missingSession = (sessionID: string) => ({
+  _tag: "SessionNotFoundError",
+  sessionID,
+  message: `Session not found: ${sessionID}`,
+})
 const original = (): TaskForm => ({
   id: "frm_fixture",
   title: "Task needs input",
@@ -358,6 +363,69 @@ test("stale cleanup re-reads pending state and does not cancel a newly wanted fo
   assert.equal(native.deleteAttempts, 0)
   assert.equal(row.state.status, "pending")
   await host.dispose()
+})
+
+test("a new session can reach the Tasks GUI before the server creates it", async () => {
+  const host = await desktopHost({}, "remote")
+  const current = host.addSession(session("ses_view", "remote"), true)
+  host.requestHandler = async () => failure(404, missingSession(current.id))
+  host.setup()
+  await host.flush()
+
+  assert.deepEqual(
+    host.requests.map(({ method, path }) => [method, path]),
+    [["GET", "/api/session/ses_view/form"]],
+  )
+  assert.deepEqual(host.toasts, [])
+  assert.equal([...host.timeouts.values()][0]?.ms, 3000)
+
+  const native = nativeForms(host)
+  host.rpcHandler = async (method) =>
+    method === "list"
+      ? output({ tasks: [summary()] })
+      : output({ forms: [{ handle: "task-fixture", form: original() }], checking: [] })
+  await host.runNextTimeout()
+  assert.equal(native.createAttempts, 1)
+  assert.equal(native.forms.get("frm_fixture").sessionID, current.id)
+  assert.equal(host.timeouts.size, 0)
+  assert.deepEqual(host.toasts, [])
+
+  host.requestHandler = async () => failure(404, missingSession(current.id))
+  await host.fireIntervals()
+  assert.equal(host.toasts.length, 1, "an established session disappeared without warning")
+  await host.dispose()
+})
+
+test("a session still missing on retry warns once and keeps backing off", async () => {
+  const host = await desktopHost()
+  const current = host.addSession(session("ses_view"), true)
+  host.requestHandler = async () => failure(404, { error: missingSession(current.id) })
+  host.setup()
+  await host.flush()
+  assert.equal(host.toasts.length, 0)
+  await host.runNextTimeout()
+  assert.equal(host.toasts.length, 1)
+  assert.match(host.toasts[0].description ?? "", /Session not found: ses_view/)
+  assert.equal([...host.timeouts.values()][0]?.ms, 6000)
+  await host.runNextTimeout()
+  assert.equal(host.toasts.length, 1)
+  await host.dispose()
+})
+
+test("unrelated form-list failures still warn on the first attempt", async () => {
+  for (const response of [
+    failure(404, missingSession("ses_other")),
+    failure(404, { _tag: "LocationNotFoundError", message: "Session not found: ses_view" }),
+    failure(500, missingSession("ses_view")),
+  ]) {
+    const host = await desktopHost()
+    host.addSession(session("ses_view"), true)
+    host.requestHandler = async () => response
+    host.setup()
+    await host.flush()
+    assert.equal(host.toasts.length, 1, response.text)
+    await host.dispose()
+  }
 })
 
 test("form sync retries with capped backoff and one toast per failure streak", async () => {
