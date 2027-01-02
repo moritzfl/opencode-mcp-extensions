@@ -359,4 +359,18 @@ test("an auth server named browse replaces the automatic browse server", async (
   )
   assert.match(status.failed[0].error, /already in use/)
   assert.deepEqual(configured.servers.get("browse"), direct)
+
+  const disabled = { ...automatic, disabled: true }
+  const turnedOff = context(options)
+  turnedOff.servers.set("browse", disabled)
+  t.after(await turnedOff.load())
+  const turnedOffStatus = JSON.parse(await turnedOff.run("mcp_extensions_status", {})) as {
+    failed: { extension: string; error: string }[]
+  }
+  assert.deepEqual(
+    turnedOffStatus.failed.map(({ extension }) => extension),
+    ["client-credentials"],
+  )
+  assert.match(turnedOffStatus.failed[0].error, /already in use/)
+  assert.deepEqual(turnedOff.servers.get("browse"), disabled)
 })
